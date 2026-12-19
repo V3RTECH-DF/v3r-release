@@ -181,3 +181,41 @@ fatia que tratar do empacotamento fim-a-fim.
 O padrão de fábrica das duas é **exigir** (§6 do contrato): um produto que
 ainda não cumpre declara explicitamente que não exige, e essa declaração é a
 lista do que falta — visível, com dono.
+
+## Montagem do pacote (`bin/build-package.sh`)
+
+Os campos abaixo dizem **como o pacote deste produto é montado**. São lidos por
+`bin/build-package.sh` (a receita de empacotar) e ignorados pela conferência.
+O que não é declarado tem padrão de fábrica, e a ausência de
+`RELEASE_PACKAGE_COPY` é recusa: sem lista do que viaja, não há o que montar.
+
+| Campo | Descrição |
+|---|---|
+| `RELEASE_PACKAGE_COPY` | **Obrigatório.** Array de `"origem\|destino"` ou `"origem\|destino\|opcional"`. Origem relativa à raiz do repositório de código; destino relativo à raiz do pacote. Entrada sem `opcional` cuja origem não existe (depois do build de front) recusa. O arquivo de `RELEASE_VERSION_HEADER_FILE` precisa ser o destino de alguma entrada: é dali que a versão é lida, antes de compilar. |
+| `RELEASE_PACKAGE_ZIP_VERSION_PREFIX` | Prefixo da versão no nome do `.zip`: `"v"` gera `slug-v1.2.3.zip`; `""` gera `slug-1.2.3.zip`. Padrão: `"v"`. |
+| `RELEASE_FRONT_BUILD_DIRS` | Diretórios com `package.json` cujo `npm ci` + `npm run build` entram no pacote. Entradas de `RELEASE_PACKAGE_COPY` dentro desses diretórios são a saída do build e só são conferidas depois dele. |
+| `RELEASE_FRONT_BUILD_NODE_ENV` | `NODE_ENV` do build. Padrão: `production`; vazio = não exporta. |
+| `RELEASE_COMPOSER_DIR` | Pasta do `composer.json` (relativa à raiz do código). **Vazio (padrão) = sem Composer/Strauss**: nada de `vendor/` é montado. |
+| `RELEASE_COMPOSER_EXTRA_FLAGS` | Array de opções extras do Composer (ex.: `(--ignore-platform-req=ext-iconv)`). |
+| `RELEASE_STRAUSS_VERSION` | Versão do Strauss (`.phar` standalone, baixado das versões públicas dele e guardado em `.tooling/`). Vazio = não baixa. |
+| `RELEASE_STRAUSS_SHA256` | Opcional: resumo esperado do `.phar`; divergir recusa. |
+| `RELEASE_PREFIX_CMD` | Comando que prefixa (padrão `composer run prefix`). Vazio = não prefixa. |
+| `RELEASE_PREFIXED_TREE` | Árvore prefixada copiada para o pacote (padrão `vendor-prefixed`). |
+| `RELEASE_PACKAGE_COMPOSER_REWRITE` | `"de\|para"` aplicado ao `composer.json` do pacote antes de regerar o autoload (ex.: `"src/includes/\|includes/"`, para o classmap apontar para onde as classes ficam no pacote). |
+| `RELEASE_LIBRARY_LOCK_NAMES` | Array de `"slug\|vendor/pacote"`: de onde a receita lê, no `composer.lock`, a versão **esperada** de cada biblioteca declarada em `RELEASE_LIBRARY_VERSION_FILES` (item 20). O valor nunca é número escrito à mão. |
+| `RELEASE_EXTRA_GUARD_CMD` | Comando próprio do produto, para a guarda que só ele sabe fazer (ex.: impressão digital de conteúdo no nome dos arquivos do front). Roda na raiz do código, recebe a raiz do pacote montado como `$1`; sair com falha recusa. Para o que vale para os nove, o lugar é a conferência, não aqui. |
+
+### Testes e análise (itens 16 e 17)
+
+`RELEASE_TEST_CMD` e `RELEASE_LINT_CMD` rodam com `build-package.sh
+--com-testes` (o que a ação do robô sempre pede), **depois** de compilar o front
+e montar as dependências — a suíte de um plugin precisa do compilado e da árvore
+prefixada. Comando vazio é a declaração visível de que o produto não tem aquela
+ferramenta configurada (a #41 lista quatro produtos nessa situação).
+
+### Como a versão da peça se amarra
+
+`RELEASE_TOOLING_VERSION` é **obrigatório** para empacotar (a conferência o
+tolera ausente, a receita não): é o que impede empacotar na máquina com receita
+diferente da que a ação vai usar no robô. A ação é chamada presa a uma tag
+(`V3RTECH-DF/v3r-release@v<versão>`), e a mesma versão é a declarada aqui.

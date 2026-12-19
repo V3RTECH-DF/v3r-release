@@ -139,3 +139,130 @@ decisão separada e deliberada, e continua sendo de quem empurra a tag.
 ⚠️ **O passo 6 abre o pacote final.** Conferir o diretório que estava prestes a
 virar pacote não prova que o empacotamento não mudou nada — e hoje quatro
 produtos param nessa meia prova.
+
+## 9. O que a segunda fatia entregou, e as decisões que ela tomou
+
+A primeira fatia entregou a conferência (`bin/verify-package.sh`) e o formato da
+declaração. A segunda entrega a **montagem**, a **etapa do robô** e o **aviso de
+falha**. Em ordem de execução:
+
+| Peça | O que faz | Itens do §5 |
+|---|---|---|
+| `bin/build-package.sh` | monta o `.zip` a partir da declaração e chama a conferência sobre o pacote **desempacotado**; recusa se a cópia local da peça não for a versão que o produto declara (§3) | 1–15, 20 (pela conferência); 16–17 com `--com-testes` |
+| `bin/publish-license.sh` | envia ao servidor de licenças e confere o resumo | 18, 19 |
+| `action.yml` (raiz) | a etapa do robô: tag, empacotar, conferir, enviar, criar o release | todos |
+| `aviso/action.yml` | issue automática quando a esteira falha, com as duas comparações da #41 | — |
+| `bin/check-release-state.sh`, `bin/open-failure-issue.sh` | o que o aviso usa; também rodam à mão | — |
+
+Decisões tomadas na implementação, cada uma com o porquê:
+
+1. **Testes e análise rodam depois de compilar o front e montar as
+   dependências, não antes** (ajuste ao §8, passo 2). A suíte de um plugin
+   precisa do compilado e da árvore prefixada — o `release.yml` do V3REvent já
+   as rodava depois do build, e dizia por quê. Continuam antes de montar,
+   empacotar e publicar qualquer coisa, e a ação os pede sempre.
+2. **O envio ao servidor de licenças vem antes do release do GitHub, e o
+   release é o selo final.** Com o release por último, "o último release é a
+   última tag" (comparação 1 da #41) passa a significar *a esteira inteira
+   passou*; com o release antes, uma falha no envio deixaria release e tag
+   concordando e o servidor sem a versão — exatamente o silêncio que a #41
+   descreve.
+3. **A versão sai do cabeçalho do código, antes de compilar.** Tag diferente do
+   cabeçalho recusa em segundos, sem compilar nada (§8, passo 1).
+4. **Pacote recusado não sobra no disco.** Se a conferência recusa, o `.zip` é
+   removido: nunca há um pacote reprovado ao alcance de quem publica na mão.
+5. **O endereço do servidor de licenças e o token são entradas da ação**, passadas
+   pelo produto (segredo do repositório dele). Nada disso mora neste repositório
+   (§2). O token não passa pela linha de comando e o envio recusa endereço que
+   não seja `https`.
+6. **A guarda que só um produto sabe fazer** (ex.: impressão digital de conteúdo
+   no nome dos arquivos do front, do V3REvent) continua dele, declarada em
+   `RELEASE_EXTRA_GUARD_CMD`. O critério para subir à conferência é o do §5:
+   valer para os nove.
+
+### O aviso de falha (V3RCore-Code#41)
+
+Falha da esteira abre uma **issue no repositório do próprio produto**, com o
+**nome da tag no título** (`Esteira de release falhou: v1.2.3`). Nenhuma lista
+de execuções mostra o que nunca disparou; nomeando a tag, quem lê compara com a
+lista de tags e enxerga também os buracos. A issue traz o link da execução e o
+retrato de duas comparações, **cada uma pega uma causa diferente**:
+
+1. o **último release** corresponde à **última tag**? — onde não, há esteira
+   falhando sem dono (a tag existe, o release não);
+2. a **última tag** corresponde à **versão no código**? — versão subida sem tag,
+   ou tag num commit cujo cabeçalho diz outra versão.
+
+Falhou de novo na mesma tag: comenta na issue aberta em vez de abrir outra. Não
+há lista central de repositórios: cada produto roda a própria esteira, e o
+aviso sai dela.
+
+⚠️ **O que o aviso NÃO cobre, e que não se disfarça:** a esteira que **nunca
+dispara** (tag que o GitHub não entregou ao workflow, workflow desligado). Ali
+não há execução para falhar, então não há aviso. Quem cobre é a comparação 1,
+rodada fora de uma falha (por exemplo num agendamento do produto, ou à mão com
+`bin/check-release-state.sh`) — hoje não é automática.
+
+A prova de que o aviso funciona é provocar a falha, não olhar a esteira verde:
+`.github/workflows/prova-esteira.yml` desta peça empurra uma tag descartável
+`v<n>-prova-<m>` e confere que a issue abre (ver README).
+
+## 10. Como um produto adota — passo a passo
+
+1. **Declarar.** Copie `examples/release.config.sh` para a raiz do repositório de
+   **código** do produto como `release.config.sh` e preencha (campos em
+   [`declaracao.md`](declaracao.md)): identidade, cabeçalho de versão, o que o
+   pacote precisa ter, as bibliotecas prefixadas, e a **montagem**
+   (`RELEASE_PACKAGE_COPY` e, se houver, front, Composer e Strauss). Use como
+   referência `examples/reais/`.
+2. **Provar na máquina.** Com a cópia local deste repositório na versão que o
+   produto declara em `RELEASE_TOOLING_VERSION`:
+   `bin/build-package.sh <repositório-do-produto>`. Compare o `.zip` com o do
+   último release publicado antes de encostar no robô — toda diferença precisa
+   ter explicação.
+3. **Cadastrar no repositório do produto** o segredo com o token de publicação
+   e o endereço do envio (nada disso vai para o código nem para este
+   repositório).
+4. **Trocar o `release.yml`** pelo de poucas linhas abaixo e **apagar** a receita
+   antiga de dentro dele. Se o produto mantém um `build-zip` local, ele passa a
+   ser só um invólucro que chama `bin/build-package.sh`.
+5. **Guardas próprias** que não valem para os nove ficam num script do produto,
+   apontado por `RELEASE_EXTRA_GUARD_CMD`.
+6. **Provar o robô antes da primeira release de verdade**, em dois passos:
+   a ação em `dry-run: 'true'` (monta e confere, não envia nem publica) e depois
+   uma tag descartável com versão divergente, para ver a issue abrir (apague a
+   tag e feche a issue depois).
+
+```yaml
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: V3RTECH-DF/v3r-release@<versão-da-peça>
+        with:
+          changelog-url: <URL de novidades do manual do produto>
+          publish-url: ${{ secrets.V3R_PUBLISH_URL }}
+          publish-token: ${{ secrets.V3R_PUBLISH_TOKEN }}
+          node-version: '24'        # só se o produto tem front ou testes de JS
+  avisar-falha:
+    needs: publicar
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: V3RTECH-DF/v3r-release/aviso@<versão-da-peça>
+```
+
+`<versão-da-peça>` é a mesma versão que o produto declara em
+`RELEASE_TOOLING_VERSION`: a ação é chamada presa a uma tag e a máquina recusa
+empacotar com outra (§3). O nome dos segredos é escolha do produto.

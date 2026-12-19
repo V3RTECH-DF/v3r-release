@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    name: Testes e shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+          tools: composer:v2
+      - name: ShellCheck
+        run: shellcheck bin/*.sh tests/*.sh tests/lib/*.sh examples/release.config.sh
+      - name: Testes
+        run: tests/run-tests.sh
+
+  # A própria ação, de ponta a ponta, contra um produto-fixture: monta o pacote
+  # pela receita e o confere aberto — sem enviar nada a ninguém (dry-run).
+  acao:
+    name: A ação publica (sem enviar) um produto-fixture
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+          tools: composer:v2
+      - name: Produto-fixture
+        run: |
+          source tests/lib/produto.sh
+          build_produto_fixture "$RUNNER_TEMP/fx"
+      - name: A ação, em dry-run
+        id: acao
+        uses: ./
+        with:
+          product-dir: ${{ runner.temp }}/fx/produto
+          tag: v1.0.0
+          dry-run: 'true'
+      - name: O pacote existe
+        run: |
+          test -f "${{ steps.acao.outputs.zip }}"
+          echo "${{ steps.acao.outputs.zip }} (versão ${{ steps.acao.outputs.version }})"

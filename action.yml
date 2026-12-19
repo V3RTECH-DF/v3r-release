@@ -1,0 +1,124 @@
+name: 'v3r-release — publicar plugin'
+description: >-
+  A etapa do robô, igual para todos os produtos: tag, empacotar pela receita
+  única, conferir o pacote aberto, enviar ao servidor de licenças (conferindo o
+  resumo) e só então criar o release. Nenhum segredo mora aqui: o endereço, o
+  token e a URL de novidades vêm do repositório do produto.
+
+inputs:
+  declaration:
+    description: 'Caminho da declaração do produto, relativo à raiz do produto.'
+    default: 'release.config.sh'
+  product-dir:
+    description: 'Raiz do repositório de código do produto (relativa ao workspace, ou absoluta).'
+    default: '.'
+  tag:
+    description: 'A tag que dispara a publicação. O cabeçalho de versão do código precisa ser igual a ela.'
+    default: ${{ github.ref_name }}
+  changelog-url:
+    description: 'URL de novidades do manual do produto — nunca vazia (#14). Obrigatória fora do dry-run.'
+    default: ''
+  publish-url:
+    description: 'Endereço do envio no servidor de licenças (do repositório do produto). Obrigatório fora do dry-run.'
+    default: ''
+  publish-token:
+    description: 'Token de publicação do produto (segredo do repositório do produto). Obrigatório fora do dry-run.'
+    default: ''
+  github-token:
+    description: 'Token para criar o release no repositório do produto.'
+    default: ${{ github.token }}
+  php-version:
+    description: 'Versão do PHP do runner.'
+    default: '8.2'
+  node-version:
+    description: 'Versão do Node do runner; vazio = produto sem front a compilar nem teste de JS.'
+    default: ''
+  run-checks:
+    description: 'Roda a suíte de testes e a análise declaradas pelo produto (itens 16 e 17).'
+    default: 'true'
+  dry-run:
+    description: 'Monta e confere o pacote, mas não envia ao servidor de licenças nem cria o release.'
+    default: 'false'
+
+outputs:
+  zip:
+    description: 'Caminho do pacote montado.'
+    value: ${{ steps.empacotar.outputs.zip }}
+  version:
+    description: 'Versão do pacote.'
+    value: ${{ steps.empacotar.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: PHP
+      uses: shivammathur/setup-php@v2
+      with:
+        php-version: ${{ inputs.php-version }}
+        coverage: none
+        tools: composer:v2
+
+    - name: Node
+      if: ${{ inputs.node-version != '' }}
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    # Entradas passam por variável de ambiente, nunca interpoladas no script:
+    # o nome da tag e os campos do produto não viram código de shell.
+    - name: Empacotar e conferir o pacote desempacotado
+      id: empacotar
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        PRODUCT_DIR: ${{ inputs.product-dir }}
+        DECLARATION: ${{ inputs.declaration }}
+        TAG: ${{ inputs.tag }}
+        RUN_CHECKS: ${{ inputs.run-checks }}
+      run: |
+        set -euo pipefail
+        case "$PRODUCT_DIR" in /*) produto="$PRODUCT_DIR" ;; *) produto="$GITHUB_WORKSPACE/$PRODUCT_DIR" ;; esac
+        saida="$RUNNER_TEMP/v3r-release-pacote"
+        flags=()
+        if [ "$RUN_CHECKS" = "true" ]; then flags+=(--com-testes); fi
+        versao="$(bash "$ACTION_PATH/bin/build-package.sh" --print-version "$produto" "$produto/$DECLARATION")"
+        zip="$(bash "$ACTION_PATH/bin/build-package.sh" --tag "$TAG" --out "$saida" "${flags[@]}" "$produto" "$produto/$DECLARATION" | tail -n 1)"
+        echo "zip=$zip" >> "$GITHUB_OUTPUT"
+        echo "version=$versao" >> "$GITHUB_OUTPUT"
+
+    # O envio vem ANTES do release do GitHub: o release é o selo final. Release
+    # existe só se tudo antes deu certo — assim "último release = última tag"
+    # (a comparação 1 da #41) passa a significar "a esteira inteira passou", e
+    # não apenas "o pacote foi montado".
+    - name: Enviar ao servidor de licenças e conferir o resumo
+      if: ${{ inputs.dry-run != 'true' }}
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        PRODUCT_DIR: ${{ inputs.product-dir }}
+        DECLARATION: ${{ inputs.declaration }}
+        ZIP: ${{ steps.empacotar.outputs.zip }}
+        VERSION: ${{ steps.empacotar.outputs.version }}
+        CHANGELOG_URL: ${{ inputs.changelog-url }}
+        V3R_PUBLISH_URL: ${{ inputs.publish-url }}
+        V3R_PUBLISH_TOKEN: ${{ inputs.publish-token }}
+      run: |
+        set -euo pipefail
+        case "$PRODUCT_DIR" in /*) produto="$PRODUCT_DIR" ;; *) produto="$GITHUB_WORKSPACE/$PRODUCT_DIR" ;; esac
+        bash "$ACTION_PATH/bin/publish-license.sh" \
+          --version "$VERSION" --changelog-url "$CHANGELOG_URL" \
+          "$ZIP" "$produto/$DECLARATION"
+
+    - name: Criar o release no GitHub (o selo final)
+      if: ${{ inputs.dry-run != 'true' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        ZIP: ${{ steps.empacotar.outputs.zip }}
+        TAG: ${{ inputs.tag }}
+        CHANGELOG_URL: ${{ inputs.changelog-url }}
+      run: |
+        set -euo pipefail
+        gh release create "$TAG" "$ZIP" \
+          --title "Release $TAG" \
+          --notes "Novidades desta versão: $CHANGELOG_URL"

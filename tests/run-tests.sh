@@ -89,6 +89,26 @@ $OUT"
   ok
 }
 
+# assert_recusado_all <zip> <config> <versão> <trecho> — como assert_recusado,
+# mas com --all: o trecho só precisa aparecer entre as recusas (usado quando
+# uma recusa anterior em cadeia — o autoload que depende do mesmo arquivo —
+# pararia a conferência antes do item que o teste quer ver).
+assert_recusado_all() {
+  local zip="$1" cfg="$2" versao="$3" trecho="$4"
+  roda_verify --all --expected-version "$versao" "$zip" "$cfg"
+  if [ "$RC" -eq 0 ]; then
+    fail "esperava recusa, mas o pacote foi aprovado. Saída:
+$OUT"
+    return 1
+  fi
+  if ! grep -qF -- "$trecho" <<<"$OUT"; then
+    fail "recusou, mas sem a razão esperada (\"$trecho\"). Saída:
+$OUT"
+    return 1
+  fi
+  ok
+}
+
 run_test() {
   CURRENT_TEST="$1"
   TESTS_RUN=$((TESTS_RUN + 1))
@@ -936,6 +956,127 @@ test_limpa_temporario_mesmo_em_recusa() {
 # Execução
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# V3RCore-Code#34 — verificações que sumiriam numa unificação feita de memória
+#
+# Os itens 4, 5, 9, 13, 14 e 15 já tinham um teste que recusa; aqui entram as
+# variantes que faltavam (diretório ausente, diretório vazio, manifesto vazio,
+# mapa de classes ausente ou ilegível, arquivo sem leitura, fonte de
+# desenvolvimento que é arquivo) e a degradação silenciosa que a #34 nomeia: a
+# conferência que "pula e avisa" quando a ferramenta de que depende não está
+# instalada. O lado "passa" de cada uma é test_baseline_aprova (e os testes
+# nomeados *_passam abaixo, onde o controle negativo precisa de mutação própria).
+# ---------------------------------------------------------------------------
+
+# prepara_baseline — baseline pronta para ser mutada; deixa PB_WD, PB_ROOT,
+# PB_CFG e PB_ZIP para o teste (o chamador muta e depois chama zipa_baseline).
+prepara_baseline() {
+  PB_WD="$(work_dir)"
+  ALL_WORKDIRS+=("$PB_WD")
+  build_baseline_fixture "$PB_WD"
+  PB_ROOT="$PB_WD/$FIXTURE_SLUG"
+  PB_CFG="$PB_WD/release.config.sh"
+  baseline_config "$PB_CFG"
+  PB_ZIP="$PB_WD/v3r-example-1.0.0.zip"
+}
+
+zipa_baseline() {
+  zip_fixture "$PB_WD" "$FIXTURE_SLUG" "$FIXTURE_VERSION" "$PB_ZIP"
+}
+
+test_item4_diretorio_do_artefato_ausente() {
+  prepara_baseline
+  rm -rf "$PB_ROOT/assets/build"
+  zipa_baseline
+  assert_recusado "$PB_ZIP" "$PB_CFG" "$FIXTURE_VERSION" "item 4 (artefato de front): diretório assets/build não existe"
+}
+
+test_item4_diretorio_do_artefato_vazio() {
+  prepara_baseline
+  rm -rf "$PB_ROOT/assets/build"
+  mkdir -p "$PB_ROOT/assets/build"
+  zipa_baseline
+  assert_recusado "$PB_ZIP" "$PB_CFG" "$FIXTURE_VERSION" "item 4 (artefato de front): diretório assets/build está vazio"
+}
+
+test_item4_manifesto_vazio() {
+  prepara_baseline
+  : > "$PB_ROOT/assets/build/manifest.json"
+  zipa_baseline
+  assert_recusado "$PB_ZIP" "$PB_CFG" "$FIXTURE_VERSION" "item 4 (artefato de front): manifesto assets/build/manifest.json está vazio"
+}
+
+test_item9_arquivo_de_classmap_ausente() {
+  prepara_baseline
+  rm -f "$PB_ROOT/vendor/composer/autoload_classmap.php"
+  zipa_baseline
+  assert_recusado_all "$PB_ZIP" "$PB_CFG" "$FIXTURE_VERSION" "item 9 (mapa de classes): vendor/composer/autoload_classmap.php não existe"
+}
+
+# O mapa que não carrega (PHP quebrado) não pode ser lido como "nenhuma classe
+# faltando": a leitura que falha em silêncio aprovaria o pacote que quebra a
+# ativação.
+test_item9_classmap_ilegivel_e_recusado() {
+  prepara_baseline
+  printf '<?php\nreturn array( "x" => ;\n' > "$PB_ROOT/vendor/composer/autoload_classmap.php"
+  zipa_baseline
+  assert_recusado_all "$PB_ZIP" "$PB_CFG" "$FIXTURE_VERSION" "item 9 (mapa de classes): vendor/composer/autoload_classmap.php não pôde ser lido"
+}
+
+test_item14_arquivo_de_fonte_presente() {
+  prepara_baseline
+  echo "{}" > "$PB_ROOT/package-lock.json"
+  zipa_baseline
+  assert_recusado "$PB_ZIP" "$PB_CFG" "$FIXTURE_VERSION" "item 14 (fonte de desenvolvimento): package-lock.json"
+}
+
+test_item15_arquivo_sem_leitura() {
+  prepara_baseline
+  chmod 600 "$PB_ROOT/readme.txt"
+  zipa_baseline
+  assert_recusado "$PB_ZIP" "$PB_CFG" "$FIXTURE_VERSION" "item 15 (permissão de leitura): readme.txt"
+}
+
+# Controle negativo do item 15: diretório 755 e arquivo 644 passam — um
+# verificador que recusasse permissão em geral reprovaria tudo.
+test_item15_permissoes_normais_passam() {
+  prepara_baseline
+  chmod 755 "$PB_ROOT/assets/build"
+  chmod 644 "$PB_ROOT/readme.txt"
+  zipa_baseline
+  assert_aprovado "$PB_ZIP" "$PB_CFG" "$FIXTURE_VERSION"
+}
+
+# Degradação silenciosa (#34): sem php, os itens 7, 9 e 10 não têm como rodar.
+# Pular e avisar deixaria sair o pacote sem a prova de prefixação; recusar é o
+# que a régua pede. PHP_BIN existe para este teste poder tirar o php do caminho
+# sem mexer no do sistema.
+test_sem_php_recusa_em_vez_de_pular() {
+  prepara_baseline
+  zipa_baseline
+  OUT="$(PHP_BIN=php-que-nao-existe "$VERIFY" --expected-version "$FIXTURE_VERSION" "$PB_ZIP" "$PB_CFG" 2>&1)"
+  RC=$?
+  if [ "$RC" -eq 0 ]; then
+    fail "pacote aprovado sem php disponível. Saída:
+$OUT"
+    return 1
+  fi
+  if ! grep -qF -- "php não está disponível" <<<"$OUT"; then
+    fail "recusou, mas não pela falta do php. Saída:
+$OUT"
+    return 1
+  fi
+  ok
+}
+
+# O lado "não deve" da recusa acima: com o php disponível, o mesmo pacote passa.
+test_com_php_o_mesmo_pacote_passa() {
+  prepara_baseline
+  zipa_baseline
+  assert_aprovado "$PB_ZIP" "$PB_CFG" "$FIXTURE_VERSION"
+}
+
+
 run_test test_baseline_aprova
 run_test test_secao3_versao_da_peca_diferente
 run_test test_item1_versao_cabecalho_ilegivel
@@ -971,7 +1112,23 @@ run_test test_secao6_changelog_desatualizado
 run_test test_all_lista_tres_recusas
 run_test test_sem_all_para_na_primeira
 run_test test_limpa_temporario_mesmo_em_recusa
+run_test test_item4_diretorio_do_artefato_ausente
+run_test test_item4_diretorio_do_artefato_vazio
+run_test test_item4_manifesto_vazio
+run_test test_item9_arquivo_de_classmap_ausente
+run_test test_item9_classmap_ilegivel_e_recusado
+run_test test_item14_arquivo_de_fonte_presente
+run_test test_item15_arquivo_sem_leitura
+run_test test_item15_permissoes_normais_passam
+run_test test_sem_php_recusa_em_vez_de_pular
+run_test test_com_php_o_mesmo_pacote_passa
 
 echo ""
 echo "$TESTS_RUN teste(s) rodado(s), $TESTS_FAILED falha(s)."
-[ "$TESTS_FAILED" -eq 0 ]
+
+# A receita de empacotar, o envio e o aviso de falha têm a própria suíte —
+# `tests/run-tests.sh` é a porta única: roda as duas e falha se qualquer uma falhar.
+PACOTE_RC=0
+"$REPO_ROOT/tests/run-tests-pacote.sh" || PACOTE_RC=$?
+
+[ "$TESTS_FAILED" -eq 0 ] && [ "$PACOTE_RC" -eq 0 ]
