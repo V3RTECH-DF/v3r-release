@@ -251,6 +251,7 @@ jobs:
           publish-url: ${{ secrets.V3R_PUBLISH_URL }}
           publish-token: ${{ secrets.V3R_PUBLISH_TOKEN }}
           node-version: '24'        # só se o produto tem front ou testes de JS
+          node-cache-dependency-path: src/admin/package-lock.json  # opcional: cache do npm
   avisar-falha:
     needs: publicar
     if: ${{ failure() }}

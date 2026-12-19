@@ -433,6 +433,52 @@ extrai_literais() {
   ' -- "$arquivo" "$regex"
 }
 
+# extrai_literais_global <arquivo> <NomeGlobal>
+# Para classe SEM namespace (TCPDF, Parsedown), prefixada pelo `classmap_prefix`
+# do Strauss (v3r-release#2). Nome global é palavra comum: aparece dentro de
+# constante (`K_TCPDF_...`), de texto de log e de caminho de arquivo, e nada
+# disso carrega classe. Conta só o literal que É o nome da classe: 'Nome',
+# '\Nome' ou 'Nome::metodo' (com a barra simples ou dobrada). Imprime o nome
+# uma vez por literal assim; sai 1 se o arquivo não tokeniza.
+extrai_literais_global() {
+  local arquivo="$1" nome="$2"
+  # shellcheck disable=SC2016
+  # (aspas simples são deliberadas: é código PHP, não deve expandir no shell)
+  "$PHP_BIN" -r '
+    $arquivo = $argv[1];
+    $nome = $argv[2];
+    $fonte = @file_get_contents($arquivo);
+    if ($fonte === false) {
+      echo "não foi possível ler o arquivo";
+      exit(1);
+    }
+    try {
+      $tokens = token_get_all($fonte, TOKEN_PARSE);
+    } catch (\ParseError $e) {
+      echo $e->getMessage();
+      exit(1);
+    }
+    $padrao = "/^(?:\\\\){0,2}" . preg_quote($nome, "/") . "(?:::[A-Za-z_][A-Za-z0-9_]*)?$/";
+    foreach ($tokens as $tok) {
+      if (!is_array($tok)) {
+        continue;
+      }
+      [$id, $texto] = $tok;
+      if ($id === T_CONSTANT_ENCAPSED_STRING) {
+        $conteudo = substr($texto, 1, -1);
+      } elseif ($id === T_ENCAPSED_AND_WHITESPACE) {
+        $conteudo = trim($texto);
+      } else {
+        continue;
+      }
+      if (preg_match($padrao, $conteudo)) {
+        echo $nome . "\n";
+      }
+    }
+    exit(0);
+  ' -- "$arquivo" "$nome"
+}
+
 check_itens_6_a_10_bibliotecas_prefixadas() {
   local entrada slug dir_cru dir_prefixado classe_original classe_prefixada
   local alvo_cru alvo_prefixado autoload_path
@@ -565,7 +611,14 @@ check_itens_6_a_10_bibliotecas_prefixadas() {
   # garantia de que cada entrada resolve para um arquivo existente já é o
   # item 9.
   local excluidos_gerados=()
-  [ -n "$RELEASE_AUTOLOAD_FILE" ] && excluidos_gerados+=("$PKG_ROOT/$RELEASE_AUTOLOAD_FILE")
+  if [ -n "$RELEASE_AUTOLOAD_FILE" ]; then
+    excluidos_gerados+=("$PKG_ROOT/$RELEASE_AUTOLOAD_FILE")
+    # O Composer gera estes ao lado do autoload; repetem o mapa de classes
+    # com caminhos de arquivo, que contêm o nome da biblioteca (v3r-release#2).
+    local dir_composer
+    dir_composer="$PKG_ROOT/$(dirname -- "$RELEASE_AUTOLOAD_FILE")/composer"
+    excluidos_gerados+=("$dir_composer/autoload_static.php" "$dir_composer/autoload_real.php")
+  fi
   local classmap_excl
   for classmap_excl in "${RELEASE_CLASSMAP_FILES[@]:-}"; do
     [ -n "$classmap_excl" ] && excluidos_gerados+=("$PKG_ROOT/$classmap_excl")
@@ -600,10 +653,27 @@ check_itens_6_a_10_bibliotecas_prefixadas() {
     # compartilhar o mesmo nome de pasta final (ex.: "guzzle"). O filtro fino
     # — só literal de texto conta — é feito depois, arquivo por arquivo, pelo
     # tokenizador.
+    # Classe global (sem barra invertida): além das árvores desta biblioteca,
+    # ficam de fora as árvores de TODAS as bibliotecas declaradas. Biblioteca
+    # de terceiro costuma testar por conta própria uma classe global opcional
+    # (o plugin-update-checker monta `$prefixo . 'Parsedown'` para a cópia dele):
+    # é código do fornecedor, coberto pelos itens 6 a 8, não vazamento do produto.
+    # Para classe com namespace a regra não muda.
+    local global=false
+    case "$classe_original" in *\\*) ;; *) global=true ;; esac
+
     local candidatos
     candidatos="$(grep -rlP -- "$regex_alternado" "$PKG_ROOT" 2>/dev/null \
       | grep -vF -- "/$dir_cru/" \
       | grep -vF -- "/$dir_prefixado/" || true)"
+    if [ "$global" = true ] && [ -n "$candidatos" ]; then
+      local outra o_cru o_pref
+      for outra in "${RELEASE_PREFIXED_LIBS[@]:-}"; do
+        [ -n "$outra" ] || continue
+        IFS='|' read -r _ o_cru o_pref _ <<<"$outra"
+        candidatos="$(printf '%s\n' "$candidatos" | grep -vF -- "/$o_cru/" | grep -vF -- "/$o_pref/" || true)"
+      done
+    fi
     if [ -n "$candidatos" ] && [ "${#excluidos_gerados[@]}" -gt 0 ]; then
       local excl
       for excl in "${excluidos_gerados[@]}"; do
@@ -620,7 +690,12 @@ check_itens_6_a_10_bibliotecas_prefixadas() {
     while IFS= read -r arquivo; do
       [ -n "$arquivo" ] || continue
 
-      if ! matches="$(extrai_literais "$arquivo" "$regex_alternado")"; then
+      if [ "$global" = true ]; then
+        matches="$(extrai_literais_global "$arquivo" "$classe_original")" || {
+          recusa "item 10 ($slug): $arquivo não pôde ser analisado pelo tokenizador do PHP — pacote com PHP que não se analisa é pacote suspeito ($matches)"
+          continue
+        }
+      elif ! matches="$(extrai_literais "$arquivo" "$regex_alternado")"; then
         recusa "item 10 ($slug): $arquivo não pôde ser analisado pelo tokenizador do PHP — pacote com PHP que não se analisa é pacote suspeito ($matches)"
         continue
       fi

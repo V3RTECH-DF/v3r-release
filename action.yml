@@ -33,6 +33,11 @@ inputs:
   node-version:
     description: 'Versão do Node do runner; vazio = produto sem front a compilar nem teste de JS.'
     default: ''
+  node-cache-dependency-path:
+    description: >-
+      Lock(s) do npm que formam a chave do cache (relativos ao workspace, ex.:
+      src/admin/package-lock.json). Vazio = sem cache.
+    default: ''
   run-checks:
     description: 'Roda a suíte de testes e a análise declaradas pelo produto (itens 16 e 17).'
     default: 'true'
@@ -60,9 +65,12 @@ runs:
 
     - name: Node
       if: ${{ inputs.node-version != '' }}
-      uses: actions/setup-node@v4
+      # v6 declara o runtime node24; a v4 declarava o node20, descontinuado.
+      uses: actions/setup-node@v6
       with:
         node-version: ${{ inputs.node-version }}
+        cache: ${{ inputs.node-cache-dependency-path != '' && 'npm' || '' }}
+        cache-dependency-path: ${{ inputs.node-cache-dependency-path }}
 
     # Entradas passam por variável de ambiente, nunca interpoladas no script:
     # o nome da tag e os campos do produto não viram código de shell.

@@ -516,6 +516,133 @@ EOF
   assert_recusado "$zip" "$cfg" "$FIXTURE_VERSION" "item 10"
 }
 
+# ---------------------------------------------------------------------------
+# Item 10, classe GLOBAL prefixada por classmap_prefix (v3r-release#2).
+# TCPDF e Parsedown não têm namespace: o Strauss renomeia `Parsedown` para
+# `V3RExample_Vendor_Parsedown` (sublinhado, sem barra). Nome global é palavra
+# comum — aparece dentro de constante (K_PARSEDOWN_...), de texto de log, de
+# caminho de arquivo — e nada disso carrega classe. O vazamento real é o
+# literal que É o nome da classe ('Parsedown', '\\Parsedown', 'Parsedown::x').
+# ---------------------------------------------------------------------------
+
+adiciona_lib_global() {
+  local root="$1" cfg="$2"
+  mkdir -p "$root/vendor/erusev/parsedown" "$root/vendor-prefixed/erusev/parsedown"
+  cat > "$root/vendor-prefixed/erusev/parsedown/Parsedown.php" <<'EOF'
+<?php
+class V3RExample_Vendor_Parsedown {}
+EOF
+  cat > "$root/vendor/composer/autoload_classmap.php" <<'EOF'
+<?php
+return array(
+    'V3RExample\\GuzzleHttp\\Client' => __DIR__ . '/../../vendor-prefixed/guzzlehttp/guzzle/src/Client.php',
+    'V3RExample_Vendor_Parsedown' => __DIR__ . '/../../vendor-prefixed/erusev/parsedown/Parsedown.php',
+);
+EOF
+  # gerado pelo Composer ao lado do classmap; não declarado em RELEASE_CLASSMAP_FILES
+  cat > "$root/vendor/composer/autoload_static.php" <<'EOF'
+<?php
+class ComposerStaticInitExemplo {
+    public static $classMap = array(
+        'V3RExample_Vendor_Parsedown' => __DIR__ . '/../..' . '/vendor-prefixed/erusev/parsedown/Parsedown.php',
+    );
+}
+EOF
+  # outra biblioteca prefixada que testa, por conta própria, a Parsedown global dela
+  mkdir -p "$root/vendor/yahnis-elsts/plugin-update-checker" "$root/vendor-prefixed/yahnis-elsts/plugin-update-checker/Puc"
+  cat > "$root/vendor-prefixed/yahnis-elsts/plugin-update-checker/Puc/Autoloader.php" <<'EOF'
+<?php
+namespace V3RExample\YahnisElsts\Puc;
+class Autoloader {
+    public function mapa( $libraryPrefix ) {
+        return array( $libraryPrefix . 'Parsedown' => 'vendor/Parsedown.php' );
+    }
+}
+EOF
+  sed -i 's#^RELEASE_PREFIXED_LIBS=(#RELEASE_PREFIXED_LIBS=(\n  "parsedown|vendor/erusev/parsedown|vendor-prefixed/erusev/parsedown|Parsedown|V3RExample_Vendor_Parsedown"\n  "puc|vendor/yahnis-elsts/plugin-update-checker|vendor-prefixed/yahnis-elsts/plugin-update-checker||"#' "$cfg"
+}
+
+test_item10_classe_global_texto_que_nao_e_classe_passa() {
+  local wd zip cfg root
+  wd="$(work_dir)"
+  ALL_WORKDIRS+=("$wd")
+  build_baseline_fixture "$wd"
+  root="$wd/$FIXTURE_SLUG"
+  cfg="$wd/release.config.sh"
+  baseline_config "$cfg"
+  adiciona_lib_global "$root" "$cfg"
+
+  cat >> "$root/v3r-example.php" <<'EOF'
+define( 'K_PARSEDOWN_EXTERNAL_CONFIG', true );
+error_log( 'o Parsedown não converteu o texto' );
+$arquivo = '/vendor-prefixed/erusev/parsedown/Parsedown.php';
+$md = new \V3RExample_Vendor_Parsedown();
+class_exists( 'V3RExample_Vendor_Parsedown' );
+EOF
+
+  zip="$wd/v3r-example-1.0.0.zip"
+  zip_fixture "$wd" "$FIXTURE_SLUG" "$FIXTURE_VERSION" "$zip"
+  assert_aprovado "$zip" "$cfg" "$FIXTURE_VERSION"
+}
+
+test_item10_classe_global_nome_como_texto_e_recusado() {
+  local wd zip cfg root
+  wd="$(work_dir)"
+  ALL_WORKDIRS+=("$wd")
+  build_baseline_fixture "$wd"
+  root="$wd/$FIXTURE_SLUG"
+  cfg="$wd/release.config.sh"
+  baseline_config "$cfg"
+  adiciona_lib_global "$root" "$cfg"
+
+  cat >> "$root/v3r-example.php" <<'EOF'
+if ( class_exists( 'Parsedown' ) ) {}
+EOF
+
+  zip="$wd/v3r-example-1.0.0.zip"
+  zip_fixture "$wd" "$FIXTURE_SLUG" "$FIXTURE_VERSION" "$zip"
+  assert_recusado "$zip" "$cfg" "$FIXTURE_VERSION" "item 10"
+}
+
+test_item10_classe_global_com_barra_inicial_como_texto_e_recusada() {
+  local wd zip cfg root
+  wd="$(work_dir)"
+  ALL_WORKDIRS+=("$wd")
+  build_baseline_fixture "$wd"
+  root="$wd/$FIXTURE_SLUG"
+  cfg="$wd/release.config.sh"
+  baseline_config "$cfg"
+  adiciona_lib_global "$root" "$cfg"
+
+  cat >> "$root/v3r-example.php" <<'EOF'
+$classe = '\Parsedown';
+$outra = "\\Parsedown";
+EOF
+
+  zip="$wd/v3r-example-1.0.0.zip"
+  zip_fixture "$wd" "$FIXTURE_SLUG" "$FIXTURE_VERSION" "$zip"
+  assert_recusado "$zip" "$cfg" "$FIXTURE_VERSION" "item 10"
+}
+
+test_item10_classe_global_chamada_estatica_como_texto_e_recusada() {
+  local wd zip cfg root
+  wd="$(work_dir)"
+  ALL_WORKDIRS+=("$wd")
+  build_baseline_fixture "$wd"
+  root="$wd/$FIXTURE_SLUG"
+  cfg="$wd/release.config.sh"
+  baseline_config "$cfg"
+  adiciona_lib_global "$root" "$cfg"
+
+  cat >> "$root/v3r-example.php" <<'EOF'
+$fabrica = '\\Parsedown::instance';
+EOF
+
+  zip="$wd/v3r-example-1.0.0.zip"
+  zip_fixture "$wd" "$FIXTURE_SLUG" "$FIXTURE_VERSION" "$zip"
+  assert_recusado "$zip" "$cfg" "$FIXTURE_VERSION" "item 10"
+}
+
 # Arquivo PHP que não tokeniza (malformado) é recusa, nomeando o arquivo —
 # pacote com PHP que não se analisa é pacote suspeito. O trecho abaixo tem
 # uma string entre aspas duplas sem fechamento, contendo o nome original,
@@ -1096,6 +1223,10 @@ run_test test_item10_classmap_gerado_fica_de_fora_da_checagem
 run_test test_item10_nome_original_em_comentario_e_docblock_passa
 run_test test_item10_nome_original_em_heredoc_e_recusado
 run_test test_item10_arquivo_que_nao_tokeniza_e_recusado
+run_test test_item10_classe_global_texto_que_nao_e_classe_passa
+run_test test_item10_classe_global_nome_como_texto_e_recusado
+run_test test_item10_classe_global_com_barra_inicial_como_texto_e_recusada
+run_test test_item10_classe_global_chamada_estatica_como_texto_e_recusada
 run_test test_item11_arquivo_de_dados_ausente
 run_test test_item12_caminho_obrigatorio_ausente
 run_test test_item13_pasta_raiz_errada
