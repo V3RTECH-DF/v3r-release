@@ -1,0 +1,59 @@
+name: Prova do aviso de falha
+
+# Esteira verde não distingue "está funcionando" de "não rodou" (V3RCore-Code#41).
+# A prova de que o aviso funciona é PROVOCAR a falha: empurre uma tag
+# `v<qualquer>-prova-<n>` (versão que não é a do cabeçalho do produto-fixture) e
+# a esteira falha no passo "cabeçalho x tag"; o job de aviso então abre uma issue
+# neste repositório com a tag no título. Depois: apague a tag e feche a issue.
+#
+#   git tag v99.0.0-prova-1 && git push origin v99.0.0-prova-1
+#   # ... confira a issue ...
+#   git push --delete origin v99.0.0-prova-1 && git tag -d v99.0.0-prova-1
+
+on:
+  push:
+    tags:
+      - 'v*-prova-*'
+
+permissions:
+  contents: read
+
+jobs:
+  esteira:
+    name: Esteira (feita para falhar)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+          tools: composer:v2
+      - name: Produto-fixture
+        run: |
+          source tests/lib/produto.sh
+          build_produto_fixture "$RUNNER_TEMP/fx"
+      - name: A ação, com a tag que NÃO é a versão do cabeçalho
+        uses: ./
+        with:
+          product-dir: ${{ runner.temp }}/fx/produto
+          dry-run: 'true'
+
+  avisar:
+    name: Aviso de falha
+    needs: esteira
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Produto-fixture (para a comparação tag x código)
+        run: |
+          source tests/lib/produto.sh
+          build_produto_fixture "$RUNNER_TEMP/fx"
+      - uses: ./aviso
+        with:
+          product-dir: ${{ runner.temp }}/fx/produto
