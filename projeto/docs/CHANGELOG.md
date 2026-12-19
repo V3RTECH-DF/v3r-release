@@ -4,6 +4,8 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/); versio
 
 ## [Não lançado]
 
+## [0.2.1] - 2026-12-19
+
 ### Corrigido
 - A conferência deixou de recusar pacote correto que embute biblioteca sem namespace, como TCPDF e Parsedown, renomeada com prefixo. Nome de constante, texto de log, caminho de arquivo e o mapa de classes gerado pelo Composer não contam mais como vazamento. Continua recusado o texto que é o próprio nome da classe sem prefixo (v3r-release#2).
 
