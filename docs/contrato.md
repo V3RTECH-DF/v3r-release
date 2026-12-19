@@ -263,6 +263,6 @@ jobs:
       - uses: V3RTECH-DF/v3r-release/aviso@<versão-da-peça>
 ```
 
-`<versão-da-peça>` é a mesma versão que o produto declara em
-`RELEASE_TOOLING_VERSION`: a ação é chamada presa a uma tag e a máquina recusa
+`<versão-da-peça>` é a tag da mesma versão que o produto declara em
+`RELEASE_TOOLING_VERSION` (ex.: `@v0.2.0` com `RELEASE_TOOLING_VERSION="0.2.0"`): a ação é chamada presa a uma tag e a máquina recusa
 empacotar com outra (§3). O nome dos segredos é escolha do produto.

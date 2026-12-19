@@ -36,7 +36,7 @@ RELEASE_PRODUCT_SLUG="v3r-example"
 # cópia local da peça (arquivo VERSION na raiz do v3r-release) for outra, o
 # script recusa e manda atualizar — nunca roda com receita divergente da que
 # o robô do GitHub vai usar.
-RELEASE_TOOLING_VERSION="0.1.0"
+RELEASE_TOOLING_VERSION="0.2.0"
 
 # ---------------------------------------------------------------------------
 # Cabeçalho de versão (itens 1 e 2 do §5)

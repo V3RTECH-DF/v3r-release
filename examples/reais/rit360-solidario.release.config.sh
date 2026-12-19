@@ -8,7 +8,7 @@
 # publicado em Code/dist/, quando ele existir na máquina.
 set -u
 RELEASE_PRODUCT_SLUG="rit360-solidario"
-RELEASE_TOOLING_VERSION="0.1.0"
+RELEASE_TOOLING_VERSION="0.2.0"
 RELEASE_VERSION_HEADER_FILE="rit360-solidario.php"
 RELEASE_VERSION_HEADER_REGEX="^ \\* Version: *\\K[0-9][^[:space:]]*"
 RELEASE_VERSION_EXTRA_FILES=()
