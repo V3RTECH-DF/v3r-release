@@ -147,6 +147,11 @@ RELEASE_REQUIRE_CHANGELOG_UPTODATE=true
 RELEASE_CHANGELOG_FILE="CHANGELOG.md"
 RELEASE_CHANGELOG_VERSION_REGEX=""
 
+# O php é o que resolve classes e lê o mapa de classes (itens 7, 9 e 10).
+# PHP_BIN existe para os testes poderem tirá-lo do caminho; em uso normal é
+# só o `php` do PATH.
+PHP_BIN="${PHP_BIN:-php}"
+
 # shellcheck source=/dev/null
 source "$CONFIG"
 
@@ -195,6 +200,22 @@ recusa() {
   echo "RECUSADO — $msg" >&2
   if [ "$ALL_MODE" != true ]; then
     exit 1
+  fi
+}
+
+# Sem php, os itens 7, 9 e 10 não têm como rodar — e pular a conferência em
+# silêncio (ou só avisando) deixaria sair um pacote sem a prova de prefixação.
+# Falha fechada: se a declaração pede o que depende do php e ele não está
+# disponível, é recusa (V3RCore-Code#34: "degradação silenciosa").
+PHP_OK=true
+if ! command -v "$PHP_BIN" >/dev/null 2>&1; then
+  PHP_OK=false
+fi
+
+check_php_disponivel() {
+  [ "$PHP_OK" = true ] && return 0
+  if [ "${#RELEASE_PREFIXED_LIBS[@]}" -gt 0 ] || [ "${#RELEASE_CLASSMAP_FILES[@]}" -gt 0 ]; then
+    recusa "itens 7, 9 e 10 (resolução de classes e mapa de classes): o php não está disponível ($PHP_BIN) — a conferência não pode rodar e não aprova um pacote sem rodá-la"
   fi
 }
 
@@ -303,6 +324,8 @@ check_item_4_artefatos_front() {
     fi
     if [ ! -f "$alvo_manifest" ]; then
       recusa "item 4 (artefato de front): manifesto $manifest não existe"
+    elif [ ! -s "$alvo_manifest" ]; then
+      recusa "item 4 (artefato de front): manifesto $manifest está vazio"
     fi
   done
 }
@@ -334,7 +357,7 @@ php_class_existe() {
   [ -f "$autoload" ] || return 1
   # shellcheck disable=SC2016
   # (aspas simples são deliberadas: é código PHP, não deve expandir no shell)
-  php -r '
+  "$PHP_BIN" -r '
     $autoload = $argv[1];
     $classe = $argv[2];
     require $autoload;
@@ -374,7 +397,7 @@ extrai_literais() {
   local arquivo="$1" regex="$2"
   # shellcheck disable=SC2016
   # (aspas simples são deliberadas: é código PHP, não deve expandir no shell)
-  php -r '
+  "$PHP_BIN" -r '
     $arquivo = $argv[1];
     $regex = $argv[2];
 
@@ -434,7 +457,7 @@ check_itens_6_a_10_bibliotecas_prefixadas() {
     # original NÃO pode resolver. Testar só a primeira ponta aprovaria um
     # autoload que carrega os dois nomes — prefixação pela metade, que colide
     # com outro plugin da casa no mesmo site.
-    if [ -n "$classe_prefixada" ] && [ -n "$RELEASE_AUTOLOAD_FILE" ]; then
+    if [ "$PHP_OK" = true ] && [ -n "$classe_prefixada" ] && [ -n "$RELEASE_AUTOLOAD_FILE" ]; then
       if ! php_class_existe "$autoload_path" "$classe_prefixada"; then
         recusa "item 7 ($slug): a classe prefixada $classe_prefixada não resolve pelo autoload do pacote"
       fi
@@ -467,18 +490,25 @@ check_itens_6_a_10_bibliotecas_prefixadas() {
       recusa "item 9 (mapa de classes): $classmap_rel não existe no pacote"
       continue
     fi
-    local faltando
+    local faltando php_rc=0
+    [ "$PHP_OK" = true ] || continue
     # shellcheck disable=SC2016
     # (aspas simples são deliberadas: é código PHP, não deve expandir no shell)
-    faltando="$(php -r '
+    faltando="$("$PHP_BIN" -r '
       $mapa = require $argv[1];
-      if (!is_array($mapa)) { exit(0); }
+      if (!is_array($mapa)) { exit(3); }
       foreach ($mapa as $classe => $arquivo) {
         if (!is_file($arquivo)) {
           echo $classe . "\n";
         }
       }
-    ' -- "$classmap_path" 2>/dev/null)" || true
+    ' -- "$classmap_path" 2>/dev/null)" || php_rc=$?
+    # O mapa que não carrega (PHP quebrado, ou que não devolve um array) não
+    # pode virar "nenhuma classe faltando": é recusa.
+    if [ "$php_rc" -ne 0 ]; then
+      recusa "item 9 (mapa de classes): $classmap_rel não pôde ser lido pelo php (saída $php_rc) — não dá para provar que as classes resolvem"
+      continue
+    fi
     if [ -n "$faltando" ]; then
       while IFS= read -r classe; do
         [ -n "$classe" ] || continue
@@ -545,6 +575,7 @@ check_itens_6_a_10_bibliotecas_prefixadas() {
     [ -n "$entrada" ] || continue
     IFS='|' read -r slug dir_cru dir_prefixado classe_original classe_prefixada <<<"$entrada"
     [ -n "$classe_original" ] || continue
+    [ "$PHP_OK" = true ] || continue   # recusado por check_php_disponivel
 
     local original_simples="$classe_original"
     local original_escapada
@@ -746,6 +777,17 @@ check_item_15_permissao_travessia() {
   fi
 }
 
+check_item_15_permissao_leitura() {
+  local sem_leitura arquivo
+  sem_leitura="$(find "$PKG_ROOT" -type f ! -perm -o+r 2>/dev/null)" || true
+  if [ -n "$sem_leitura" ]; then
+    while IFS= read -r arquivo; do
+      [ -n "$arquivo" ] || continue
+      recusa "item 15 (permissão de leitura): ${arquivo#"$PKG_ROOT"/} não tem bit de leitura para 'outros' — o servidor web não consegue ler"
+    done <<<"$sem_leitura"
+  fi
+}
+
 # ---------------------------------------------------------------------------
 # §6 — convenções que o produto pode exigir (padrão de fábrica: exige)
 # ---------------------------------------------------------------------------
@@ -793,6 +835,7 @@ check_secao_6_changelog() {
 # ---------------------------------------------------------------------------
 
 check_versao_da_peca
+check_php_disponivel
 check_item_1_2_versao_cabecalho
 check_item_3_versao_extra
 check_item_4_artefatos_front
@@ -804,6 +847,7 @@ check_item_12_caminhos_obrigatorios
 check_item_13_pasta_raiz
 check_item_14_fonte_dev
 check_item_15_permissao_travessia
+check_item_15_permissao_leitura
 check_secao_6_desinstalacao
 check_secao_6_changelog
 
