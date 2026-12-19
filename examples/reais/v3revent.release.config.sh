@@ -53,9 +53,13 @@ RELEASE_REQUIRED_PATHS=(
   "uninstall.php"
   "includes/Core"
   "vendor/autoload.php"
-  "vendor-prefixed/v3rtech/v3r-core/src/Bootstrap.php"
+  "admin/dist/index.html"
   "admin/dist/assets/admin.js"
   "admin/dist/assets/front.js"
+  "vendor-prefixed/v3rtech/v3r-core/src/Bootstrap.php"
+  "vendor-prefixed/mpdf/mpdf/src/Mpdf.php"
+  "vendor-prefixed/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Spreadsheet.php"
+  "vendor-prefixed/chillerlan/php-qrcode/src/QRCode.php"
 )
 
 RELEASE_FORBIDDEN_DEV_PATHS=(
@@ -68,8 +72,11 @@ RELEASE_FORBIDDEN_DEV_PATHS=(
   "package-lock.json"
 )
 
-RELEASE_TEST_CMD="composer test"
-RELEASE_LINT_CMD="composer check"
+# Os dois comandos que o release.yml do produto roda hoje depois do build. O
+# produto não tem análise estática nem estilo configurados (V3RCore-Code#41):
+# RELEASE_LINT_CMD vazio é a declaração visível dessa lacuna, não um esquecimento.
+RELEASE_TEST_CMD="composer test && npm test"
+RELEASE_LINT_CMD=""
 
 # Sem readme.txt/CHANGELOG.md no pacote (não são copiados pelo build-zip.sh
 # deste produto) — as duas convenções do §6 ainda não se aplicam aqui.
@@ -78,3 +85,31 @@ RELEASE_UNINSTALL_FILE="uninstall.php"
 RELEASE_REQUIRE_CHANGELOG_UPTODATE=false
 RELEASE_CHANGELOG_FILE="CHANGELOG.md"
 RELEASE_CHANGELOG_VERSION_REGEX="^##+ *\\[?\\K[0-9]+\\.[0-9]+\\.[0-9]+"
+
+# ---------------------------------------------------------------------------
+# Montagem do pacote (bin/build-package.sh) — o que hoje mora em
+# bin/build-zip.conf (montar_pacote, FRONTEND_DIRS, STRAUSS_VERSION...).
+# ---------------------------------------------------------------------------
+
+# origem (no repositório de código) | destino (na raiz do pacote) [| opcional]
+RELEASE_PACKAGE_COPY=(
+  "src/v3revent.php|v3revent.php"
+  "src/uninstall.php|uninstall.php"
+  "src/includes|includes"
+  "src/templates|templates|opcional"
+  "src/languages|languages|opcional"
+  "src/admin/dist|admin/dist"
+)
+RELEASE_PACKAGE_ZIP_VERSION_PREFIX="v"        # v3revent-v1.94.1.zip
+RELEASE_FRONT_BUILD_DIRS=("src/admin")
+RELEASE_NPM_ALLOW_GIT=true                   # o front depende do pacote de tela da família, por git
+RELEASE_COMPOSER_DIR="."
+RELEASE_STRAUSS_VERSION="0.19.5"
+RELEASE_PREFIX_CMD="composer run prefix"
+RELEASE_PACKAGE_COMPOSER_REWRITE="src/includes/|includes/"
+
+# Versão esperada da v3r-core embutida, lida do composer.lock (item 20).
+RELEASE_LIBRARY_LOCK_NAMES=( "v3r-core|v3rtech/v3r-core" )
+RELEASE_LIBRARY_VERSION_FILES=(
+  "v3r-core|src/Version.php|const CURRENT = '\\K[0-9]+\\.[0-9]+\\.[0-9]+"
+)

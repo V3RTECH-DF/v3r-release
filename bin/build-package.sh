@@ -106,6 +106,7 @@ RELEASE_PACKAGE_COPY=()                  # "origem|destino[|opcional]"
 RELEASE_PACKAGE_ZIP_VERSION_PREFIX="v"   # slug-v1.2.3.zip ; "" -> slug-1.2.3.zip
 RELEASE_FRONT_BUILD_DIRS=()              # diretórios com package.json (npm ci + build)
 RELEASE_FRONT_BUILD_NODE_ENV="production"
+RELEASE_NPM_ALLOW_GIT=false              # true = o front tem dependência por git (npm 12 a recusa por padrão)
 RELEASE_COMPOSER_DIR=""                  # vazio = sem Composer/Strauss
 RELEASE_COMPOSER_EXTRA_FLAGS=()
 RELEASE_STRAUSS_VERSION=""               # vazio = não baixa o Strauss
@@ -200,10 +201,22 @@ check_copy_entries() {
     IFS='|' read -r orig dest flag <<<"$e"
     [ -n "$orig" ] && [ -n "$dest" ] || morrer "RELEASE_PACKAGE_COPY: entrada malformada '$e' (esperado origem|destino[|opcional])"
     case "$flag" in ""|opcional) ;; *) morrer "RELEASE_PACKAGE_COPY: marcador desconhecido '$flag' em '$e' (só 'opcional')" ;; esac
-    if [ ! -e "$PRODUCT_DIR/$orig" ] && [ "$flag" != "opcional" ]; then
+    # A saída de um build de front (src/admin/dist...) só existe DEPOIS de
+    # compilar: essas entradas são conferidas na hora de copiar, não aqui.
+    if [ "$flag" != "opcional" ] && ! produzido_pelo_build "$orig" && [ ! -e "$PRODUCT_DIR/$orig" ]; then
       morrer "caminho obrigatório do pacote não existe no código do produto: $orig (RELEASE_PACKAGE_COPY)"
     fi
   done
+}
+
+# produzido_pelo_build <origem> — a origem fica dentro de um diretório de build
+# de front declarado.
+produzido_pelo_build() {
+  local d
+  for d in ${RELEASE_FRONT_BUILD_DIRS[@]+"${RELEASE_FRONT_BUILD_DIRS[@]}"}; do
+    case "$1" in "$d"/*) return 0 ;; esac
+  done
+  return 1
 }
 check_copy_entries
 
@@ -219,8 +232,18 @@ ok "Versão detectada: $VERSION -> $ZIP_FILE"
 for d in ${RELEASE_FRONT_BUILD_DIRS[@]+"${RELEASE_FRONT_BUILD_DIRS[@]}"}; do
   etapa "Build do front em $d"
   [ -f "$PRODUCT_DIR/$d/package.json" ] || morrer "$d/package.json não encontrado — declarado em RELEASE_FRONT_BUILD_DIRS"
+  # ⚠️ `( ... ) || morrer` DESLIGA o `set -e` dentro do subshell (o shell ignora
+  # -e onde o status é testado): um `npm ci` que falha deixaria o build seguir e
+  # empacotar com dependência velha ou ausente. Por isso o bloco roda como
+  # comando simples (com o -e do próprio subshell ligado) e o status é lido
+  # depois — nunca com `|| ...` ou `if !` em volta.
+  set +e
   (
+    set -e
     cd "$PRODUCT_DIR/$d"
+    # Dependência por git (ex.: o pacote de tela da família) é decisão do
+    # produto; o npm 12 passou a recusá-la por padrão.
+    if [ "$RELEASE_NPM_ALLOW_GIT" = "true" ]; then export npm_config_allow_git=all; fi
     # Sem auditoria nem patrocínio: chamadas de rede depois de instalar, que
     # já penduraram build por minutos.
     npm ci --no-audit --no-fund
@@ -229,7 +252,10 @@ for d in ${RELEASE_FRONT_BUILD_DIRS[@]+"${RELEASE_FRONT_BUILD_DIRS[@]}"}; do
     else
       npm run build
     fi
-  ) >&2 || morrer "o build do front em $d falhou"
+  ) >&2
+  _st=$?
+  set -e
+  [ "$_st" -eq 0 ] || morrer "o build do front em $d falhou"
 done
 
 # ---------------------------------------------------------------------------
@@ -238,7 +264,9 @@ done
 
 if [ -n "$RELEASE_COMPOSER_DIR" ]; then
   etapa "Composer (com dev)${RELEASE_STRAUSS_VERSION:+ e Strauss $RELEASE_STRAUSS_VERSION}"
+  set +e
   (
+    set -e
     cd "$PRODUCT_DIR/$RELEASE_COMPOSER_DIR"
     # extra.strauss.delete_vendor_packages=true APAGA o pacote-fonte de vendor/
     # depois de prefixar. Sem reinstalar antes, um build repetido "sucede" sem
@@ -277,7 +305,10 @@ if [ -n "$RELEASE_COMPOSER_DIR" ]; then
         bash -c "$RELEASE_PREFIX_CMD"
       fi
     fi
-  ) >&2 || morrer "Composer/Strauss falhou"
+  ) >&2
+  _st=$?
+  set -e
+  [ "$_st" -eq 0 ] || morrer "Composer/Strauss falhou"
 fi
 
 # ---------------------------------------------------------------------------
@@ -312,14 +343,21 @@ mkdir -p "$PKG"
 
 for e in "${RELEASE_PACKAGE_COPY[@]}"; do
   IFS='|' read -r orig dest flag <<<"$e"
-  [ -e "$PRODUCT_DIR/$orig" ] || continue   # opcional ausente (obrigatório já recusou)
+  if [ ! -e "$PRODUCT_DIR/$orig" ]; then
+    [ "$flag" = "opcional" ] && continue
+    # Falha ALTO: pacote incompleto nunca sai em silêncio (o front não gerou
+    # o que a declaração diz que gera, por exemplo).
+    morrer "caminho obrigatório do pacote não existe no código do produto: $orig (RELEASE_PACKAGE_COPY) — depois do build"
+  fi
   mkdir -p "$PKG/$(dirname -- "$dest")"
   cp -R "$PRODUCT_DIR/$orig" "$PKG/$dest"
 done
 
 if [ -n "$RELEASE_COMPOSER_DIR" ]; then
   etapa "Vendor de produção e autoloader do pacote"
+  set +e
   (
+    set -e
     cd "$PRODUCT_DIR/$RELEASE_COMPOSER_DIR"
     COMPOSER_VENDOR_DIR="$PKG/vendor" composer install \
       --no-dev --optimize-autoloader --no-interaction --no-progress \
@@ -337,7 +375,10 @@ if [ -n "$RELEASE_COMPOSER_DIR" ]; then
     ( cd "$PKG" && composer dump-autoload --no-dev --optimize --no-interaction \
         ${RELEASE_COMPOSER_EXTRA_FLAGS[@]+"${RELEASE_COMPOSER_EXTRA_FLAGS[@]}"} )
     rm -f "$PKG/composer.json"
-  ) >&2 || morrer "montagem do vendor de produção falhou"
+  ) >&2
+  _st=$?
+  set -e
+  [ "$_st" -eq 0 ] || morrer "montagem do vendor de produção falhou"
 fi
 
 if [ -n "$RELEASE_EXTRA_GUARD_CMD" ]; then

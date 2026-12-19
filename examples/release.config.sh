@@ -181,3 +181,43 @@ RELEASE_UNINSTALL_FILE="uninstall.php"
 RELEASE_REQUIRE_CHANGELOG_UPTODATE=true
 RELEASE_CHANGELOG_FILE="CHANGELOG.md"
 RELEASE_CHANGELOG_VERSION_REGEX="^##+ *\\[?\\K[0-9]+\\.[0-9]+\\.[0-9]+"
+
+# ---------------------------------------------------------------------------
+# Montagem do pacote (bin/build-package.sh) — ver docs/declaracao.md
+# ---------------------------------------------------------------------------
+
+# O que viaja: "origem|destino" ou "origem|destino|opcional". Origem relativa à
+# raiz do repositório de código; destino relativo à raiz do pacote. O arquivo de
+# RELEASE_VERSION_HEADER_FILE precisa ser destino de alguma entrada (é dali que
+# a versão é lida, antes de compilar). Obrigatório.
+RELEASE_PACKAGE_COPY=(
+  "src/v3r-example.php|v3r-example.php"
+  "src/readme.txt|readme.txt"
+  "src/uninstall.php|uninstall.php"
+  "src/CHANGELOG.md|CHANGELOG.md"
+  "src/includes|includes"
+  "src/templates|templates|opcional"
+  "src/assets/build|assets/build"
+)
+
+# slug-v1.2.3.zip ("v") ou slug-1.2.3.zip ("").
+RELEASE_PACKAGE_ZIP_VERSION_PREFIX="v"
+
+# Front: diretórios com package.json (npm ci + npm run build). A saída do build
+# (aqui, assets/build) só é conferida depois dele.
+# RELEASE_FRONT_BUILD_DIRS=("src/admin")
+# RELEASE_NPM_ALLOW_GIT=true   # só se o front tem dependência por git
+
+# Composer + Strauss. Vazio = sem Composer. O `composer.json` do pacote é
+# reescrito com "de|para" antes de regerar o autoload.
+RELEASE_COMPOSER_DIR="."
+# RELEASE_STRAUSS_VERSION="0.19.5"
+# RELEASE_PREFIX_CMD="composer run prefix"
+RELEASE_PACKAGE_COMPOSER_REWRITE="src/includes/|includes/"
+
+# Item 20: de onde vem, no composer.lock, a versão esperada de cada biblioteca
+# de RELEASE_LIBRARY_VERSION_FILES (slug|vendor/pacote).
+# RELEASE_LIBRARY_LOCK_NAMES=( "v3r-core|v3rtech/v3r-core" )
+
+# Guarda que só este produto sabe fazer; recebe a raiz do pacote montado em $1.
+# RELEASE_EXTRA_GUARD_CMD="bin/guarda-do-produto.sh \"\$1\""

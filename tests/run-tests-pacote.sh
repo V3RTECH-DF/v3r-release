@@ -184,6 +184,93 @@ test_permissoes_sao_normalizadas_antes_de_empacotar() {
 }
 
 # ---------------------------------------------------------------------------
+# Front compilado — a saída do build só existe depois dele
+# ---------------------------------------------------------------------------
+
+# declara_front <script-de-build> — acrescenta ao produto um front que o `npm`
+# compila (sem dependência nenhuma, para rodar sem rede) e a entrada de cópia
+# da saída, que NÃO existe antes do build.
+declara_front() {
+  mkdir -p "$PP_DIR/src/admin"
+  cat > "$PP_DIR/src/admin/package.json" <<JSON
+{ "name": "admin", "version": "0.0.0", "private": true, "scripts": { "build": "$1" } }
+JSON
+  cat > "$PP_DIR/src/admin/package-lock.json" <<'JSON'
+{ "name": "admin", "version": "0.0.0", "lockfileVersion": 3, "requires": true, "packages": { "": { "name": "admin", "version": "0.0.0" } } }
+JSON
+  cat >> "$PP_CFG" <<'CFG'
+RELEASE_FRONT_BUILD_DIRS=( "src/admin" )
+RELEASE_PACKAGE_COPY+=( "src/admin/dist|admin/dist" )
+RELEASE_REQUIRED_PATHS+=( "admin/dist/app.js" )
+CFG
+}
+
+test_front_compilado_entra_no_pacote() {
+  prepara_produto
+  declara_front "mkdir -p dist && echo compilado > dist/app.js"
+  roda "$BUILD" --out "$PP_OUT" "$PP_DIR"
+  espera_ok || return
+  local conteudo
+  conteudo="$(unzip -Z1 "$PP_OUT/v3r-example-v1.0.0.zip")"
+  grep -qxF "v3r-example/admin/dist/app.js" <<<"$conteudo" || { fail "a saída do build não viajou"; return; }
+  ok
+}
+
+# O lado "não deve": o build que NÃO gera o que a declaração diz que gera recusa
+# — pacote sem o compilado foi exatamente o defeito do Solidário 2.26.2.
+test_front_que_nao_gerou_a_saida_declarada_recusa() {
+  prepara_produto
+  declara_front "echo nada-gerado"
+  roda "$BUILD" --out "$PP_OUT" "$PP_DIR"
+  espera_recusa "caminho obrigatório do pacote não existe no código do produto: src/admin/dist" || return
+  if ls "$PP_OUT"/*.zip >/dev/null 2>&1; then fail "gerou pacote sem o compilado"; return; fi
+  ok
+}
+
+test_front_com_build_que_falha_recusa() {
+  prepara_produto
+  declara_front "exit 3"
+  roda "$BUILD" --out "$PP_OUT" "$PP_DIR"
+  espera_recusa "o build do front em src/admin falhou" || return
+  ok
+}
+
+
+# Armadilha do shell: `( ... ) || morrer` desliga o `set -e` dentro do subshell.
+# Sem o cuidado, o `npm ci` que falha (aqui: sem package-lock.json) deixaria o
+# `npm run build` rodar e empacotar do mesmo jeito. O marcador prova que o build
+# NÃO rodou depois do install que falhou.
+test_front_com_npm_ci_que_falha_nao_segue_para_o_build() {
+  prepara_produto
+  declara_front "touch '$PP_WD/build-rodou' && mkdir -p dist && echo x > dist/app.js"
+  rm -f "$PP_DIR/src/admin/package-lock.json"
+  roda "$BUILD" --out "$PP_OUT" "$PP_DIR"
+  espera_recusa "o build do front em src/admin falhou" || return
+  if [ -e "$PP_WD/build-rodou" ]; then fail "o build rodou depois de um npm ci que falhou"; return; fi
+  if ls "$PP_OUT"/*.zip >/dev/null 2>&1; then fail "gerou pacote com o install do front falho"; return; fi
+  ok
+}
+
+# RELEASE_NPM_ALLOW_GIT: o npm 12 recusa dependência por git por padrão; o
+# produto que a tem declara. Os dois lados: sem a declaração a variável não vai.
+test_front_allow_git_so_quando_declarado() {
+  prepara_produto
+  declara_front "mkdir -p dist && echo \\\"[\$npm_config_allow_git]\\\" > dist/app.js"
+  roda env -u npm_config_allow_git "$BUILD" --out "$PP_OUT" "$PP_DIR"
+  espera_ok || return
+  local sem
+  sem="$(unzip -p "$PP_OUT/v3r-example-v1.0.0.zip" v3r-example/admin/dist/app.js)"
+  grep -qF '[]' <<<"$sem" || { fail "sem declarar, allow_git não devia ir: $sem"; return; }
+  echo 'RELEASE_NPM_ALLOW_GIT=true' >> "$PP_CFG"
+  roda env -u npm_config_allow_git "$BUILD" --out "$PP_OUT" "$PP_DIR"
+  espera_ok || return
+  local com
+  com="$(unzip -p "$PP_OUT/v3r-example-v1.0.0.zip" v3r-example/admin/dist/app.js)"
+  grep -qF '[all]' <<<"$com" || { fail "declarado, allow_git devia ser 'all': $com"; return; }
+  ok
+}
+
+# ---------------------------------------------------------------------------
 # Item 20 — a versão da biblioteca vem do composer.lock e é conferida no pacote
 # ---------------------------------------------------------------------------
 
@@ -562,6 +649,11 @@ run_test test_print_version_funciona_com_a_versao_da_peca_divergente
 run_test test_aviso_abre_issue_com_a_tag_no_titulo
 run_test test_aviso_ja_aberto_para_a_tag_comenta_em_vez_de_abrir_outra
 run_test test_aviso_issue_de_outra_tag_nao_impede_a_abertura
+run_test test_front_compilado_entra_no_pacote
+run_test test_front_que_nao_gerou_a_saida_declarada_recusa
+run_test test_front_com_build_que_falha_recusa
+run_test test_front_com_npm_ci_que_falha_nao_segue_para_o_build
+run_test test_front_allow_git_so_quando_declarado
 
 echo ""
 echo "$TESTS_RUN teste(s) rodado(s), $TESTS_FAILED falha(s)."
