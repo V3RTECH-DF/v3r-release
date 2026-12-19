@@ -1125,4 +1125,10 @@ run_test test_com_php_o_mesmo_pacote_passa
 
 echo ""
 echo "$TESTS_RUN teste(s) rodado(s), $TESTS_FAILED falha(s)."
-[ "$TESTS_FAILED" -eq 0 ]
+
+# A receita de empacotar, o envio e o aviso de falha têm a própria suíte —
+# `tests/run-tests.sh` é a porta única: roda as duas e falha se qualquer uma falhar.
+PACOTE_RC=0
+"$REPO_ROOT/tests/run-tests-pacote.sh" || PACOTE_RC=$?
+
+[ "$TESTS_FAILED" -eq 0 ] && [ "$PACOTE_RC" -eq 0 ]

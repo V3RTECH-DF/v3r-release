@@ -301,8 +301,7 @@ sobe_mock() {
   : > "$MOCK_LOG"
   python3 -I "$REPO_ROOT/tests/lib/licenca-mock.py" --registro "$MOCK_LOG" --porta-em "$MOCK_WD/porta" &
   MOCK_PID=$!
-  local i
-  for i in $(seq 1 50); do [ -s "$MOCK_WD/porta" ] && break; sleep 0.1; done
+  for _ in $(seq 1 50); do [ -s "$MOCK_WD/porta" ] && break; sleep 0.1; done
   [ -s "$MOCK_WD/porta" ] || { echo "o servidor de mentira não subiu" >&2; return 1; }
   MOCK_URL="http://127.0.0.1:$(cat "$MOCK_WD/porta")"
 }
@@ -384,6 +383,149 @@ test_publica_recusa_endereco_sem_https_e_changelog_vazio() {
 
 
 # ---------------------------------------------------------------------------
+# As duas comparações da #41 (release x tag; tag x código) — gh de mentira
+# ---------------------------------------------------------------------------
+
+# prepara_gh <tags> <último-release|-> — monta o stub de `gh` e o produto
+# (cabeçalho 1.0.0). Deixa GH_DIR e GH_PATH (PATH com o stub na frente).
+prepara_gh() {
+  prepara_produto
+  GH_DIR="$PP_WD/gh"
+  mkdir -p "$GH_DIR/bin"
+  cp "$REPO_ROOT/tests/lib/gh-stub.sh" "$GH_DIR/bin/gh"
+  tr " " "\n" <<<"$1" > "$GH_DIR/tags.txt"
+  if [ "$2" != "-" ]; then echo "$2" > "$GH_DIR/latest.txt"; fi
+  : > "$GH_DIR/registro.log"
+}
+
+roda_estado() {
+  roda env GH_STUB_DIR="$GH_DIR" PATH="$GH_DIR/bin:$PATH" "$ESTADO" --repo acme/exemplo "$@" "$PP_DIR"
+}
+
+test_estado_tudo_confere() {
+  prepara_gh "v0.9.0 v1.0.0" "v1.0.0"
+  roda_estado
+  espera_ok || return
+  ok
+}
+
+# Comparação 1 diverge e a 2 confere: a tag existe, o release não (o caso do Flow).
+test_estado_release_atras_da_tag_diverge_so_na_comparacao_1() {
+  prepara_gh "v0.9.0 v1.0.0" "v0.9.0"
+  roda_estado
+  espera_recusa "comparação 1 (release x tag): o último release é 'v0.9.0', mas a última tag é 'v1.0.0'" || return
+  if grep -qF "comparação 2" <<<"$OUT"; then fail "acusou a comparação 2, que confere. Saída:
+$OUT"; return; fi
+  ok
+}
+
+test_estado_sem_nenhum_release_diverge() {
+  prepara_gh "v1.0.0" "-"
+  roda_estado
+  espera_recusa "o último release é 'nenhum'" || return
+  ok
+}
+
+# Comparação 2 diverge e a 1 confere: tag num commit cujo cabeçalho diz outra
+# versão (o "tag descartável com versão divergente" da #41).
+test_estado_tag_diferente_do_codigo_diverge_so_na_comparacao_2() {
+  prepara_gh "v1.0.0 v1.0.1" "v1.0.1"
+  roda_estado
+  espera_recusa "comparação 2 (tag x código): a última tag é 'v1.0.1', mas o cabeçalho do código diz '1.0.0'" || return
+  if grep -qF "comparação 1" <<<"$OUT"; then fail "acusou a comparação 1, que confere. Saída:
+$OUT"; return; fi
+  ok
+}
+
+# A última tag é a MAIOR por versão, não a última da lista nem a alfabética:
+# v1.10.0 > v1.9.0, e o release v1.10.0 confere. A ordem alfabética escolheria
+# v1.9.0 e acusaria divergência falsa.
+test_estado_ultima_tag_e_por_versao_nao_alfabetica() {
+  prepara_gh "v1.9.0 v1.10.0 v1.2.0" "v1.10.0"
+  sed -i 's/^ \* Version:.*/ * Version: 1.10.0/' "$PP_DIR/src/v3r-example.php"
+  roda_estado
+  espera_ok || return
+  ok
+}
+
+# Não conseguir consultar não é "passou": erro de servidor sai com 2.
+test_estado_erro_da_api_nao_passa_em_silencio() {
+  prepara_gh "v1.0.0" "v1.0.0"
+  touch "$GH_DIR/erro-api"
+  roda_estado
+  if [ "$RC" -ne 2 ]; then fail "esperava saída 2, veio $RC. Saída:
+$OUT"; return; fi
+  ok
+}
+
+test_estado_resumo_traz_as_duas_comparacoes() {
+  prepara_gh "v0.9.0 v1.0.0" "v0.9.0"
+  roda_estado --resumo "$PP_WD/resumo.md"
+  local r
+  r="$(cat "$PP_WD/resumo.md")"
+  grep -qF "Último release publicado: v0.9.0" <<<"$r" || { fail "resumo sem o último release: $r"; return; }
+  grep -qF "**Diverge** — último release x última tag" <<<"$r" || { fail "resumo sem a divergência 1: $r"; return; }
+  grep -qF "corresponde à versão no código (1.0.0): confere" <<<"$r" || { fail "resumo sem a comparação 2: $r"; return; }
+  ok
+}
+
+# A esteira precisa nomear a tag e a versão mesmo quando a cópia local da peça
+# não é a que o produto declara (o aviso não pode morrer pelo mesmo motivo).
+test_print_version_funciona_com_a_versao_da_peca_divergente() {
+  prepara_produto
+  sed -i 's/^RELEASE_TOOLING_VERSION=.*/RELEASE_TOOLING_VERSION="9.9.9"/' "$PP_CFG"
+  roda "$BUILD" --print-version "$PP_DIR"
+  espera_ok || return
+  [ "$OUT" = "1.0.0" ] || { fail "versão impressa '$OUT'"; return; }
+  ok
+}
+
+# ---------------------------------------------------------------------------
+# O aviso: a falha abre issue com o nome da tag no título
+# ---------------------------------------------------------------------------
+
+roda_issue() {
+  roda env GH_STUB_DIR="$GH_DIR" PATH="$GH_DIR/bin:$PATH" "$ISSUE" --repo acme/exemplo "$@"
+}
+
+test_aviso_abre_issue_com_a_tag_no_titulo() {
+  prepara_gh "v1.0.0" "-"
+  printf '### Retrato\n- divergência de exemplo\n' > "$PP_WD/det.md"
+  roda_issue --tag v1.0.0 --run-url "https://exemplo.invalid/run/1" --detalhes "$PP_WD/det.md"
+  espera_ok || return
+  local reg
+  reg="$(cat "$GH_DIR/registro.log")"
+  grep -qF "CREATE title=Esteira de release falhou: v1.0.0" <<<"$reg" || { fail "título sem a tag: $reg"; return; }
+  grep -qF "https://exemplo.invalid/run/1" <<<"$reg" || { fail "corpo sem o link da execução: $reg"; return; }
+  grep -qF "divergência de exemplo" <<<"$reg" || { fail "corpo sem os detalhes: $reg"; return; }
+  ok
+}
+
+# Falhou de novo na mesma tag: comenta na aberta, não abre outra.
+test_aviso_ja_aberto_para_a_tag_comenta_em_vez_de_abrir_outra() {
+  prepara_gh "v1.0.0" "-"
+  printf '7\tEsteira de release falhou: v1.0.0\n' > "$GH_DIR/issues.txt"
+  roda_issue --tag v1.0.0
+  espera_ok || return
+  local reg
+  reg="$(cat "$GH_DIR/registro.log")"
+  grep -qF "COMMENT numero=7" <<<"$reg" || { fail "não comentou na #7: $reg"; return; }
+  if grep -qF "CREATE" <<<"$reg"; then fail "abriu issue duplicada: $reg"; return; fi
+  ok
+}
+
+# Controle negativo: uma issue aberta de OUTRA tag não impede a abertura.
+test_aviso_issue_de_outra_tag_nao_impede_a_abertura() {
+  prepara_gh "v1.0.0" "-"
+  printf '7\tEsteira de release falhou: v0.9.0\n' > "$GH_DIR/issues.txt"
+  roda_issue --tag v1.0.0
+  espera_ok || return
+  grep -qF "CREATE title=Esteira de release falhou: v1.0.0" "$GH_DIR/registro.log" || { fail "não abriu a da v1.0.0"; return; }
+  ok
+}
+
+
+# ---------------------------------------------------------------------------
 
 run_test test_pacote_monta_e_confere
 run_test test_print_version_e_nome_do_zip
@@ -409,6 +551,17 @@ run_test test_publica_sem_resumo_recusa_item_19
 run_test test_publica_resumo_diferente_recusa_item_19
 run_test test_publica_sem_endereco_ou_sem_token_recusa
 run_test test_publica_recusa_endereco_sem_https_e_changelog_vazio
+run_test test_estado_tudo_confere
+run_test test_estado_release_atras_da_tag_diverge_so_na_comparacao_1
+run_test test_estado_sem_nenhum_release_diverge
+run_test test_estado_tag_diferente_do_codigo_diverge_so_na_comparacao_2
+run_test test_estado_ultima_tag_e_por_versao_nao_alfabetica
+run_test test_estado_erro_da_api_nao_passa_em_silencio
+run_test test_estado_resumo_traz_as_duas_comparacoes
+run_test test_print_version_funciona_com_a_versao_da_peca_divergente
+run_test test_aviso_abre_issue_com_a_tag_no_titulo
+run_test test_aviso_ja_aberto_para_a_tag_comenta_em_vez_de_abrir_outra
+run_test test_aviso_issue_de_outra_tag_nao_impede_a_abertura
 
 echo ""
 echo "$TESTS_RUN teste(s) rodado(s), $TESTS_FAILED falha(s)."

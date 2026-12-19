@@ -126,22 +126,11 @@ source "$CONFIG"
   || morrer "declaração sem RELEASE_PACKAGE_COPY — não há o que montar (docs/declaracao.md, 'Montagem do pacote')"
 
 # ---------------------------------------------------------------------------
-# §3 — a cópia local da peça precisa ser a versão que o produto declara
-# ---------------------------------------------------------------------------
-# Diferente da conferência (que tolera declaração sem o campo), AQUI o campo é
-# obrigatório: empacotar com receita de versão não declarada é exatamente o
-# que o §3 proíbe.
-
-LOCAL_TOOLING_VERSION="$(tr -d '[:space:]' < "$TOOLING_ROOT/VERSION" 2>/dev/null || true)"
-[ -n "$RELEASE_TOOLING_VERSION" ] \
-  || morrer "versão do v3r-release (§3): $RELEASE_PRODUCT_SLUG não declara RELEASE_TOOLING_VERSION — sem ela não há como saber se esta receita é a que o produto espera"
-if [ "$RELEASE_TOOLING_VERSION" != "$LOCAL_TOOLING_VERSION" ]; then
-  morrer "versão do v3r-release (§3): a cópia local é $LOCAL_TOOLING_VERSION, mas $RELEASE_PRODUCT_SLUG espera $RELEASE_TOOLING_VERSION — atualize o v3r-release antes de empacotar"
-fi
-
-# ---------------------------------------------------------------------------
 # Versão: lida do cabeçalho do CÓDIGO, antes de compilar qualquer coisa
 # ---------------------------------------------------------------------------
+# (--print-version e --print-zip-name só leem: respondem mesmo quando a cópia
+# local da peça não é a que o produto declara — é o que permite à esteira
+# nomear a tag e a versão no aviso de falha. Empacotar, não.)
 
 # Onde, no código, mora o arquivo que vira RELEASE_VERSION_HEADER_FILE no
 # pacote: a entrada de RELEASE_PACKAGE_COPY cujo destino é esse arquivo.
@@ -175,6 +164,20 @@ case "$PRINT" in
   version) printf '%s\n' "$VERSION"; exit 0 ;;
   zip) printf '%s\n' "$ZIP_NAME"; exit 0 ;;
 esac
+
+# ---------------------------------------------------------------------------
+# §3 — a cópia local da peça precisa ser a versão que o produto declara
+# ---------------------------------------------------------------------------
+# Diferente da conferência (que tolera declaração sem o campo), AQUI o campo é
+# obrigatório: empacotar com receita de versão não declarada é exatamente o
+# que o §3 proíbe.
+
+LOCAL_TOOLING_VERSION="$(tr -d '[:space:]' < "$TOOLING_ROOT/VERSION" 2>/dev/null || true)"
+[ -n "$RELEASE_TOOLING_VERSION" ] \
+  || morrer "versão do v3r-release (§3): $RELEASE_PRODUCT_SLUG não declara RELEASE_TOOLING_VERSION — sem ela não há como saber se esta receita é a que o produto espera"
+if [ "$RELEASE_TOOLING_VERSION" != "$LOCAL_TOOLING_VERSION" ]; then
+  morrer "versão do v3r-release (§3): a cópia local é $LOCAL_TOOLING_VERSION, mas $RELEASE_PRODUCT_SLUG espera $RELEASE_TOOLING_VERSION — atualize o v3r-release antes de empacotar"
+fi
 
 # ---------------------------------------------------------------------------
 # Ferramentas necessárias (só as que a declaração usa) — falha cedo
