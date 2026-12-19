@@ -65,7 +65,7 @@ JSON
   cat > "$p/release.config.sh" <<'CFG'
 # shellcheck disable=SC2034
 RELEASE_PRODUCT_SLUG="v3r-example"
-RELEASE_TOOLING_VERSION="0.2.0"
+RELEASE_TOOLING_VERSION="__VERSAO_DA_PECA__"
 
 RELEASE_PACKAGE_COPY=(
   "src/v3r-example.php|v3r-example.php"
@@ -98,4 +98,8 @@ RELEASE_REQUIRE_CHANGELOG_UPTODATE=true
 RELEASE_CHANGELOG_FILE="CHANGELOG.md"
 RELEASE_CHANGELOG_VERSION_REGEX="^##+ *\\[?\\K[0-9]+\\.[0-9]+\\.[0-9]+"
 CFG
+  # a versão esperada da peça é a do próprio repositório: subir a versão não quebra a suíte
+  local versao_peca
+  versao_peca="$(tr -d '[:space:]' < "$(dirname -- "${BASH_SOURCE[0]}")/../../VERSION")"
+  sed -i "s/__VERSAO_DA_PECA__/$versao_peca/" "$p/release.config.sh"
 }

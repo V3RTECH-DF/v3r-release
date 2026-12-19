@@ -143,7 +143,7 @@ test_secao3_versao_da_peca_diferente() {
   cfg="$wd/release.config.sh"
   baseline_config "$cfg"
   # a declaração espera uma versão de v3r-release que não é a instalada
-  sed -i 's/RELEASE_TOOLING_VERSION="0.2.0"/RELEASE_TOOLING_VERSION="9.9.9"/' "$cfg"
+  sed -i 's/^RELEASE_TOOLING_VERSION=.*/RELEASE_TOOLING_VERSION="9.9.9"/' "$cfg"
   zip="$wd/v3r-example-1.0.0.zip"
   zip_fixture "$wd" "$FIXTURE_SLUG" "$FIXTURE_VERSION" "$zip"
   assert_recusado "$zip" "$cfg" "$FIXTURE_VERSION" "versão do v3r-release"
