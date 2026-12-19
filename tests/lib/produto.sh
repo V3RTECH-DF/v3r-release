@@ -7,7 +7,6 @@
 #
 # ⚠️ Source-ado pelo runner — por isso sem `set -e` aqui.
 
-PRODUTO_SLUG="v3r-example"
 PRODUTO_VERSAO="1.0.0"
 PRODUTO_LIB_VERSAO="2.5.0"
 

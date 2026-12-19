@@ -40,7 +40,7 @@ fi
 prepara_produto() {
   novo_wd
   PP_WD="$NOVO_WD"
-  cp -r "$MODELO_PRODUTO/produto" "$PP_WD/produto"
+  cp -R "$MODELO_PRODUTO/produto" "$PP_WD/produto"
   PP_DIR="$PP_WD/produto"
   PP_CFG="$PP_DIR/release.config.sh"
   PP_OUT="$PP_WD/saida"
@@ -67,7 +67,9 @@ $OUT"; return; fi
   done
   if grep -q '^v3r-example/src/' <<<"$conteudo"; then fail "a fonte src/ foi para o pacote"; return; fi
   # o pacote saiu com o classmap reescrito para includes/ (e não src/includes/)
-  if unzip -p "$zip" "v3r-example/vendor/composer/autoload_classmap.php" | grep -q 'src/includes'; then
+  local classmap
+  classmap="$(unzip -p "$zip" "v3r-example/vendor/composer/autoload_classmap.php")"
+  if grep -q 'src/includes' <<<"$classmap"; then
     fail "o classmap do pacote ainda aponta para src/includes/"; return
   fi
   ok
@@ -145,7 +147,9 @@ test_caminho_opcional_presente_viaja() {
   echo "<p>oi</p>" > "$PP_DIR/src/templates/a.php"
   roda "$BUILD" --out "$PP_OUT" "$PP_DIR"
   espera_ok || return
-  unzip -Z1 "$PP_OUT/v3r-example-v1.0.0.zip" | grep -qxF "v3r-example/templates/a.php" \
+  local conteudo
+  conteudo="$(unzip -Z1 "$PP_OUT/v3r-example-v1.0.0.zip")"
+  grep -qxF "v3r-example/templates/a.php" <<<"$conteudo" \
     || { fail "o opcional presente não viajou"; return; }
   ok
 }
@@ -263,14 +267,121 @@ test_guarda_propria_recusa_e_recebe_o_pacote_montado() {
   prepara_produto
   # a guarda só passa se a raiz do pacote que recebe TEM o arquivo principal —
   # prova que ela roda sobre o pacote montado, não sobre o código-fonte.
-  echo 'RELEASE_EXTRA_GUARD_CMD='"'"'test -f "$1/v3r-example.php" && test ! -e "$1/src"'"'" >> "$PP_CFG"
+  cat >> "$PP_CFG" <<'CFG'
+RELEASE_EXTRA_GUARD_CMD='test -f "$1/v3r-example.php" && test ! -e "$1/src"'
+CFG
   roda "$BUILD" --out "$PP_OUT" "$PP_DIR"
   espera_ok || return
-  echo 'RELEASE_EXTRA_GUARD_CMD='"'"'test -e "$1/arquivo-que-nao-existe"'"'" >> "$PP_CFG"
+  cat >> "$PP_CFG" <<'CFG'
+RELEASE_EXTRA_GUARD_CMD='test -e "$1/arquivo-que-nao-existe"'
+CFG
   roda "$BUILD" --out "$PP_OUT" "$PP_DIR"
   espera_recusa "a guarda própria do produto" || return
   ok
 }
+
+# ---------------------------------------------------------------------------
+# Publicação no servidor de licenças (itens 18 e 19) — servidor local de mentira
+# ---------------------------------------------------------------------------
+
+MOCK_PID=""
+MOCK_LOG=""
+MOCK_URL=""
+TOKEN_FICTICIO="tok-ficticio-nao-e-segredo-9f3a"
+
+para_mock() {
+  if [ -n "$MOCK_PID" ]; then kill "$MOCK_PID" 2>/dev/null; wait "$MOCK_PID" 2>/dev/null; MOCK_PID=""; fi
+}
+trap 'para_mock; cleanup_all' EXIT
+
+sobe_mock() {
+  novo_wd
+  MOCK_WD="$NOVO_WD"
+  MOCK_LOG="$MOCK_WD/registro.jsonl"
+  : > "$MOCK_LOG"
+  python3 -I "$REPO_ROOT/tests/lib/licenca-mock.py" --registro "$MOCK_LOG" --porta-em "$MOCK_WD/porta" &
+  MOCK_PID=$!
+  local i
+  for i in $(seq 1 50); do [ -s "$MOCK_WD/porta" ] && break; sleep 0.1; done
+  [ -s "$MOCK_WD/porta" ] || { echo "o servidor de mentira não subiu" >&2; return 1; }
+  MOCK_URL="http://127.0.0.1:$(cat "$MOCK_WD/porta")"
+}
+
+# publica_em <modo> — empacota o produto-fixture e publica no modo do mock.
+publica_em() {
+  local modo="$1"
+  prepara_produto
+  "$BUILD" --out "$PP_OUT" "$PP_DIR" >/dev/null 2>&1 || { fail "não montou o pacote da fixture"; return 1; }
+  sobe_mock || return 1
+  PUB_ZIP="$PP_OUT/v3r-example-v1.0.0.zip"
+  roda env V3R_PUBLISH_URL="$MOCK_URL/$modo" V3R_PUBLISH_TOKEN="$TOKEN_FICTICIO" \
+    "$PUBLISH" --version 1.0.0 --changelog-url "https://docs.exemplo.invalid/novidades/" "$PUB_ZIP" "$PP_CFG"
+  para_mock
+}
+
+test_publica_ok_confere_resumo_e_envia_os_campos() {
+  publica_em ok || return
+  espera_ok || return
+  grep -qF "Resumo conferido" <<<"$OUT" || { fail "não confirmou o resumo. Saída:
+$OUT"; return; }
+  local reg
+  reg="$(cat "$MOCK_LOG")"
+  grep -qF '"product_slug": "v3r-example"' <<<"$reg" || { fail "slug não enviado: $reg"; return; }
+  grep -qF '"version": "1.0.0"' <<<"$reg" || { fail "versão não enviada: $reg"; return; }
+  grep -qF '"changelog_url": "https://docs.exemplo.invalid/novidades/"' <<<"$reg" || { fail "changelog não enviado: $reg"; return; }
+  grep -qF "\"authorization\": \"Bearer $TOKEN_FICTICIO\"" <<<"$reg" || { fail "token não enviado no cabeçalho"; return; }
+  # o token nunca aparece na saída do script
+  if grep -qF "$TOKEN_FICTICIO" <<<"$OUT"; then fail "o token vazou na saída"; return; fi
+  ok
+}
+
+test_publica_http_de_erro_recusa_item_18() {
+  publica_em recusa || return
+  espera_recusa "item 18 (envio ao servidor de licenças): HTTP 422 — code=slug_mismatch" || return
+  ok
+}
+
+test_publica_erro_interno_recusa_item_18() {
+  publica_em falha || return
+  espera_recusa "item 18" || return
+  ok
+}
+
+test_publica_sem_resumo_recusa_item_19() {
+  publica_em sem-resumo || return
+  espera_recusa "item 19 (resumo do pacote): a resposta do servidor não trouxe o resumo" || return
+  ok
+}
+
+test_publica_resumo_diferente_recusa_item_19() {
+  publica_em resumo-errado || return
+  espera_recusa "item 19 (resumo do pacote): divergente" || return
+  ok
+}
+
+test_publica_sem_endereco_ou_sem_token_recusa() {
+  prepara_produto
+  "$BUILD" --out "$PP_OUT" "$PP_DIR" >/dev/null 2>&1 || { fail "não montou"; return; }
+  local zip="$PP_OUT/v3r-example-v1.0.0.zip"
+  roda env -u V3R_PUBLISH_URL V3R_PUBLISH_TOKEN=x "$PUBLISH" --version 1.0.0 --changelog-url u "$zip" "$PP_CFG"
+  espera_recusa "V3R_PUBLISH_URL não definido" || return
+  roda env -u V3R_PUBLISH_TOKEN V3R_PUBLISH_URL=http://127.0.0.1:1/x "$PUBLISH" --version 1.0.0 --changelog-url u "$zip" "$PP_CFG"
+  espera_recusa "V3R_PUBLISH_TOKEN não definido" || return
+  ok
+}
+
+# O token em claro não pode ir por canal aberto; changelog vazio não publica.
+test_publica_recusa_endereco_sem_https_e_changelog_vazio() {
+  prepara_produto
+  "$BUILD" --out "$PP_OUT" "$PP_DIR" >/dev/null 2>&1 || { fail "não montou"; return; }
+  local zip="$PP_OUT/v3r-example-v1.0.0.zip"
+  roda env V3R_PUBLISH_URL=http://exemplo.invalid/x V3R_PUBLISH_TOKEN=x "$PUBLISH" --version 1.0.0 --changelog-url u "$zip" "$PP_CFG"
+  espera_recusa "precisa ser https" || return
+  roda env V3R_PUBLISH_URL=https://exemplo.invalid/x V3R_PUBLISH_TOKEN=x "$PUBLISH" --version 1.0.0 --changelog-url "" "$zip" "$PP_CFG"
+  espera_recusa "changelog-url vazio" || return
+  ok
+}
+
 
 # ---------------------------------------------------------------------------
 
@@ -291,6 +402,13 @@ run_test test_testes_vermelhos_recusam_com_flag
 run_test test_analise_reprovada_recusa_com_flag
 run_test test_testes_verdes_rodam_so_com_a_flag
 run_test test_guarda_propria_recusa_e_recebe_o_pacote_montado
+run_test test_publica_ok_confere_resumo_e_envia_os_campos
+run_test test_publica_http_de_erro_recusa_item_18
+run_test test_publica_erro_interno_recusa_item_18
+run_test test_publica_sem_resumo_recusa_item_19
+run_test test_publica_resumo_diferente_recusa_item_19
+run_test test_publica_sem_endereco_ou_sem_token_recusa
+run_test test_publica_recusa_endereco_sem_https_e_changelog_vazio
 
 echo ""
 echo "$TESTS_RUN teste(s) rodado(s), $TESTS_FAILED falha(s)."

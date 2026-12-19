@@ -311,7 +311,7 @@ for e in "${RELEASE_PACKAGE_COPY[@]}"; do
   IFS='|' read -r orig dest flag <<<"$e"
   [ -e "$PRODUCT_DIR/$orig" ] || continue   # opcional ausente (obrigatório já recusou)
   mkdir -p "$PKG/$(dirname -- "$dest")"
-  cp -r "$PRODUCT_DIR/$orig" "$PKG/$dest"
+  cp -R "$PRODUCT_DIR/$orig" "$PKG/$dest"
 done
 
 if [ -n "$RELEASE_COMPOSER_DIR" ]; then
@@ -322,7 +322,7 @@ if [ -n "$RELEASE_COMPOSER_DIR" ]; then
       --no-dev --optimize-autoloader --no-interaction --no-progress \
       ${RELEASE_COMPOSER_EXTRA_FLAGS[@]+"${RELEASE_COMPOSER_EXTRA_FLAGS[@]}"}
     if [ -d "$RELEASE_PREFIXED_TREE" ]; then
-      cp -r "$RELEASE_PREFIXED_TREE" "$PKG/"
+      cp -R "$RELEASE_PREFIXED_TREE" "$PKG/"
     fi
     # O autoloader é regerado com cwd no pacote: é esse passo que recalcula os
     # caminhos do classmap para dentro dele.
