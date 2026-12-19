@@ -44,13 +44,16 @@ runs:
         RUN_URL: ${{ inputs.run-url }}
       run: |
         set -uo pipefail
+        # github.action_path é a pasta desta sub-ação (aviso/); os scripts moram
+        # na raiz do repositório da peça, um nível acima.
+        bin="$ACTION_PATH/../bin"
         case "$PRODUCT_DIR" in /*) produto="$PRODUCT_DIR" ;; *) produto="$GITHUB_WORKSPACE/$PRODUCT_DIR" ;; esac
         detalhes="$RUNNER_TEMP/v3r-release-detalhes.md"
         # As comparações são informação para a issue, não condição: divergir (1)
         # ou não conseguir consultar (2) não impede o aviso — pelo contrário.
-        if ! bash "$ACTION_PATH/bin/check-release-state.sh" --repo "$REPO" --resumo "$detalhes" \
+        if ! bash "$bin/check-release-state.sh" --repo "$REPO" --resumo "$detalhes" \
               "$produto" "$produto/$DECLARATION"; then
           [ -f "$detalhes" ] || echo "Não foi possível fazer as duas comparações (ver o log da execução)." > "$detalhes"
         fi
-        bash "$ACTION_PATH/bin/open-failure-issue.sh" --repo "$REPO" --tag "$TAG" \
+        bash "$bin/open-failure-issue.sh" --repo "$REPO" --tag "$TAG" \
           --run-url "$RUN_URL" --detalhes "$detalhes"
