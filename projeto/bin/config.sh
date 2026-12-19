@@ -118,6 +118,7 @@ MAIN_BRANCH="main"
 #     "json:src/admin/package.json"
 #   )
 VERSION_POINTS=(
+  "fallback:examples/release.config.sh:RELEASE_TOOLING_VERSION"
 )
 
 # ─── Publicação (publicar.sh) ────────────────────────────────────────────────
